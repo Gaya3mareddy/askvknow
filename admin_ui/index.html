@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AskVKnow · Admin</title>
+<script src="/admin/config.js"></script>
+<style>
+  :root{--ink:#1b1f24;--muted:#5b6470;--line:#e3e6ea;--bg:#f6f7f9;--card:#fff;--brand:#3b4bd8;--brand-ink:#fff;
+        --ok:#16794c;--warn:#a15c00;--bad:#b42318;--chip:#eef0fb}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--bg)}
+  header{display:flex;align-items:center;gap:16px;padding:14px 28px;background:var(--card);border-bottom:1px solid var(--line)}
+  header h1{font-size:16px;margin:0;font-weight:600}
+  header .who{margin-left:auto;color:var(--muted);font-size:13px}
+  .logo{width:28px;height:28px;border-radius:8px;background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:700}
+  nav{display:flex;gap:2px;padding:0 28px;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto}
+  nav button{border:0;background:none;padding:12px 14px;font:inherit;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
+  nav button.on{color:var(--ink);border-color:var(--brand);font-weight:600}
+  main{max-width:1200px;margin:24px auto;padding:0 28px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:18px}
+  .card h2{font-size:15px;margin:0 0 4px} .card p.sub{margin:0 0 14px;color:var(--muted);font-size:13px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;color:var(--muted);font-weight:600;border-bottom:1px solid var(--line);padding:8px 6px}
+  td{border-bottom:1px solid var(--line);padding:8px 6px;vertical-align:top}
+  input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:6px;width:100%;background:#fff}
+  textarea{min-height:70px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:10px}
+  label{font-size:12px;color:var(--muted);display:block;margin-bottom:3px}
+  .btn{background:var(--brand);color:var(--brand-ink);border:0;border-radius:6px;padding:8px 14px;font:inherit;cursor:pointer}
+  .btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+  .btn.sm{padding:4px 10px;font-size:12px}
+  .chip{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--chip);font-size:12px}
+  .allow,.ok{color:var(--ok)} .deny,.block,.bad{color:var(--bad)} .warn{color:var(--warn)}
+  .kv{display:grid;grid-template-columns:240px 1fr;gap:6px 14px;font-size:13px} .kv div:nth-child(odd){color:var(--muted)}
+  .muted{color:var(--muted)} .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}
+  #signin{max-width:520px;margin:80px auto;text-align:center}
+  #toast{position:fixed;bottom:20px;right:20px;background:var(--ink);color:#fff;padding:10px 14px;border-radius:8px;display:none}
+</style>
+</head>
+<body>
+<div id="signin" class="card">
+  <div class="logo" style="margin:0 auto 12px">B</div>
+  <h2>AskVKnow admin</h2>
+  <p class="sub">Sign in with your work account. You need the <b>AskVKnow.Admin</b> or <b>AskVKnow.HR</b> app role.</p>
+  <button class="btn" id="loginBtn">Sign in with Microsoft</button>
+  <div id="devbox" style="display:none;margin-top:18px;text-align:left">
+    <label>Development only: paste an access token</label><textarea id="devtoken"></textarea>
+    <button class="btn ghost" id="devBtn" style="margin-top:8px">Use token</button>
+  </div>
+  <p id="signinErr" class="bad"></p>
+</div>
+
+<div id="app" style="display:none">
+  <header><div class="logo">B</div><h1>AskVKnow · Admin</h1><div class="who" id="who"></div>
+    <button class="btn ghost sm" id="logoutBtn">Sign out</button></header>
+  <nav id="tabs"></nav>
+  <main id="view"></main>
+</div>
+<div id="toast"></div>
+
+<script type="module">
+const MSAL_URL = "https://cdn.jsdelivr.net/npm/@azure/msal-browser@4/+esm";
+
+const C = window.ASKVKNOW_CONFIG || {};
+let token = null, me = null, pca = null;
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const toast = m => { const t = $("#toast"); t.textContent = m; t.style.display = "block"; setTimeout(() => t.style.display = "none", 3500); };
+
+async function getToken() {
+  if (!pca) return token;
+  const acct = pca.getAllAccounts()[0];
+  try { return (await pca.acquireTokenSilent({ scopes: [C.apiScope], account: acct })).accessToken; }
+  catch { await pca.acquireTokenRedirect({ scopes: [C.apiScope] }); }
+}
+async function api(path, opts = {}) {
+  const t = await getToken();
+  const headers = { Authorization: `Bearer ${t}`, ...(opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}) };
+  const r = await fetch(path, { ...opts, headers });
+  if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail ? JSON.stringify(e.detail) : r.status); }
+  return r.headers.get("content-type")?.includes("json") ? r.json() : r.text();
+}
+
+async function start() {
+  if (C.clientId && C.tenantId) {
+    const { PublicClientApplication } = await import(MSAL_URL);
+    pca = new PublicClientApplication({ auth: { clientId: C.clientId, authority: `https://login.microsoftonline.com/${C.tenantId}`,
+      redirectUri: location.origin + "/admin" }, cache: { cacheLocation: "sessionStorage" } });
+    await pca.initialize();
+    const res = await pca.handleRedirectPromise();
+    if (res?.account || pca.getAllAccounts().length) return boot();
+    $("#loginBtn").onclick = () => pca.loginRedirect({ scopes: [C.apiScope] });
+  } else {
+    $("#loginBtn").disabled = true; $("#loginBtn").textContent = "Sign-in not configured (set ADMIN_SPA_CLIENT_ID)";
+  }
+  if (C.devAuth) { $("#devbox").style.display = "block"; $("#devBtn").onclick = () => { token = $("#devtoken").value.trim(); boot(); }; }
+}
+
+async function boot() {
+  try { me = await api("/admin/api/me"); }
+  catch (e) { $("#signinErr").textContent = "Access denied: you need the AskVKnow.Admin or AskVKnow.HR app role. " + e.message; return; }
+  $("#signin").style.display = "none"; $("#app").style.display = "block";
+  $("#who").textContent = `${me.email} · ${me.roles.join(", ")}`;
+  $("#logoutBtn").onclick = () => pca ? pca.logoutRedirect() : location.reload();
+  const isAdmin = me.roles.includes("admin");
+  const tabs = isAdmin ? ["Overview","Knowledge","Access policies","Restricted topics","Onboarding & contacts","Employees","Escalations","Audit log"]
+                       : ["Escalations","Audit log"];
+  $("#tabs").innerHTML = tabs.map(t => `<button data-t="${t}">${t}</button>`).join("");
+  $("#tabs").onclick = e => e.target.dataset.t && show(e.target.dataset.t);
+  show(tabs[0]);
+}
+
+function show(tab) {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
+  ({ "Overview": overview, "Knowledge": kb, "Access policies": policies, "Restricted topics": topics,
+     "Onboarding & contacts": onboarding, "Employees": employees, "Escalations": escalations, "Audit log": auditlog })[tab]()
+    .catch(e => $("#view").innerHTML = `<div class="card bad">${esc(e.message)}</div>`);
+}
+
+async function overview() {
+  $("#view").innerHTML = `<div class="card"><h2>Integration diagnostics</h2><p class="sub">Live checks against Entra ID, Graph and the database using your own token.</p><div id="diag">Running…</div></div>`;
+  const d = await api("/admin/api/diagnostics");
+  const rows = Object.entries(d).map(([k, v]) => `<div>${esc(k)}</div><div class="mono">${esc(typeof v === "object" ? JSON.stringify(v) : v)}</div>`).join("");
+  $("#diag").innerHTML = `<div class="kv">${rows}</div>`;
+}
+
+async function kb() {
+  const list = await api("/admin/api/knowledge");
+  $("#view").innerHTML = `
+  <div class="card"><h2>Add an approved document</h2><p class="sub">Upload .md, .txt or .docx. Embedded instructions to the AI are stripped and PII is masked at ingestion.</p>
+    <div class="row"><div><label>Title</label><input id="k_title"></div>
+      <div><label>Classification</label><select id="k_class"><option>public</option><option selected>internal</option><option>confidential</option><option>restricted</option></select></div>
+      <div><label>Allowed roles (csv)</label><input id="k_roles" value="employee"></div>
+      <div><label>Departments (csv, blank = all)</label><input id="k_depts"></div></div>
+    <div class="row"><div><label>File</label><input type="file" id="k_file"></div><div><label>Source link (SharePoint URL for citations)</label><input id="k_uri"></div></div>
+    <button class="btn" id="k_up">Upload</button>
+    <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+    <div class="row"><div style="grid-column:span 3"><label>…or import from a SharePoint file link (uses your own access)</label><input id="sp_url" placeholder="https://yourtenant.sharepoint.com/sites/HR/Shared Documents/Policy.docx"></div></div>
+    <button class="btn ghost" id="sp_go">Import from SharePoint</button></div>
+  <div class="card"><h2>Knowledge sources</h2><table><thead><tr><th>Title</th><th>Class</th><th>Roles</th><th>Departments</th><th>Chunks</th><th>Ver</th><th>Warnings</th><th>Enabled</th><th></th></tr></thead><tbody>
+  ${list.map(s => `<tr><td><b>${esc(s.title)}</b><div class="muted mono">${esc(s.uri)}</div></td><td><span class="chip">${esc(s.classification)}</span></td>
+    <td>${esc(s.allowed_roles)}</td><td>${esc(s.allowed_departments || "all")}</td><td>${s.chunks}</td><td>${s.version}</td>
+    <td class="warn" style="max-width:240px">${esc(s.flagged)}</td>
+    <td><input type="checkbox" data-src="${s.id}" ${s.enabled ? "checked" : ""}></td>
+    <td><button class="btn ghost sm" data-del="${s.id}">Delete</button></td></tr>`).join("")}</tbody></table></div>`;
+  $("#k_up").onclick = async () => {
+    const f = $("#k_file").files[0]; if (!f) return toast("Choose a file");
+    const fd = new FormData(); fd.append("file", f); fd.append("title", $("#k_title").value || f.name);
+    fd.append("classification", $("#k_class").value); fd.append("allowed_roles", $("#k_roles").value);
+    fd.append("allowed_departments", $("#k_depts").value); fd.append("uri", $("#k_uri").value);
+    await api("/admin/api/knowledge/upload", { method: "POST", body: fd }); toast("Uploaded"); kb();
+  };
+  $("#sp_go").onclick = async () => {
+    await api("/admin/api/knowledge/sharepoint", { method: "POST", body: JSON.stringify({ share_url: $("#sp_url").value,
+      title: $("#k_title").value || "SharePoint document", classification: $("#k_class").value,
+      allowed_roles: $("#k_roles").value, allowed_departments: $("#k_depts").value }) });
+    toast("Imported"); kb();
+  };
+  $("#view").onchange = async e => { if (e.target.dataset.src) { await api(`/admin/api/knowledge/${e.target.dataset.src}`, { method: "PATCH", body: JSON.stringify({ enabled: e.target.checked }) }); toast("Saved"); } };
+  $("#view").onclick = async e => { if (e.target.dataset.del && confirm("Delete this source permanently?")) { await api(`/admin/api/knowledge/${e.target.dataset.del}`, { method: "DELETE" }); kb(); } };
+}
+
+async function policies() {
+  const d = await api("/admin/api/policies");
+  $("#view").innerHTML = `<div class="card"><h2>Access policies</h2><p class="sub">Checked in the backend before any employee data is read. Default is deny. Salary, bank, PAN, date of birth, personal phone and ratings are never exposed through AskVKnow, whatever the policy.</p>
+  <table><thead><tr><th>Resource</th><th>Role</th><th>Scope</th><th>Effect</th><th>Description</th><th>Enabled</th></tr></thead><tbody>
+  ${d.policies.map(p => `<tr><td>${esc(p.resource)}</td><td>${esc(p.role)}</td><td>${esc(p.scope)}</td><td class="${p.effect}">${p.effect}</td><td>${esc(p.description)}</td>
+  <td><input type="checkbox" data-pol="${p.id}" ${p.enabled ? "checked" : ""}></td></tr>`).join("")}</tbody></table></div>
+  <div class="card"><h2>Add policy</h2><div class="row">
+   <div><label>Resource</label><select id="p_res">${Object.keys(d.resources).map(r => `<option>${r}</option>`).join("")}</select></div>
+   <div><label>Role</label><select id="p_role">${d.roles.map(r => `<option>${r}</option>`).join("")}</select></div>
+   <div><label>Scope</label><select id="p_scope">${d.scopes.map(r => `<option>${r}</option>`).join("")}</select></div>
+   <div><label>Effect</label><select id="p_eff"><option>allow</option><option>deny</option></select></div></div>
+   <div class="row"><div><label>Description</label><input id="p_desc"></div></div><button class="btn" id="p_add">Add</button></div>`;
+  $("#view").onchange = async e => { if (e.target.dataset.pol) { await api(`/admin/api/policies/${e.target.dataset.pol}?enabled=${e.target.checked}`, { method: "PATCH" }); toast("Saved"); } };
+  $("#p_add").onclick = async () => { await api("/admin/api/policies", { method: "POST", body: JSON.stringify({ resource: $("#p_res").value, role: $("#p_role").value, scope: $("#p_scope").value, effect: $("#p_eff").value, description: $("#p_desc").value }) }); toast("Added"); policies(); };
+}
+
+async function topics() {
+  const list = await api("/admin/api/topics");
+  const form = (t = {}) => `<div class="row"><div><label>Name</label><input data-f="name" value="${esc(t.name)}"></div>
+    <div><label>Action</label><select data-f="action">${["block","escalate_hr","escalate_it"].map(a => `<option ${t.action === a ? "selected" : ""}>${a}</option>`).join("")}</select></div>
+    <div><label>Roles that bypass (csv)</label><input data-f="allowed_roles" value="${esc(t.allowed_roles)}"></div>
+    <div><label>Enabled</label><select data-f="enabled"><option value="true" ${t.enabled !== false ? "selected" : ""}>yes</option><option value="false" ${t.enabled === false ? "selected" : ""}>no</option></select></div></div>
+    <label>Patterns (one regular expression per line, case-insensitive)</label><textarea data-f="patterns">${esc(t.patterns)}</textarea>
+    <label style="margin-top:8px">Message shown to the employee</label><input data-f="message" value="${esc(t.message)}">`;
+  $("#view").innerHTML = list.map(t => `<div class="card" data-id="${t.id}"><h2>${esc(t.name)}</h2>${form(t)}<button class="btn sm" data-save="${t.id}" style="margin-top:10px">Save</button></div>`).join("")
+    + `<div class="card" data-id="new"><h2>New restricted topic</h2>${form()}<button class="btn sm" data-save="new" style="margin-top:10px">Create</button></div>`;
+  $("#view").onclick = async e => {
+    const id = e.target.dataset.save; if (!id) return;
+    const card = document.querySelector(`[data-id="${id}"]`); const body = {};
+    card.querySelectorAll("[data-f]").forEach(el => body[el.dataset.f] = el.dataset.f === "enabled" ? el.value === "true" : el.value);
+    await api(id === "new" ? "/admin/api/topics" : `/admin/api/topics/${id}`, { method: id === "new" ? "POST" : "PUT", body: JSON.stringify(body) });
+    toast("Saved"); topics();
+  };
+}
+
+async function onboarding() {
+  const d = await api("/admin/api/onboarding");
+  $("#view").innerHTML = d.locations.map(l => `<div class="card" data-loc="${l.id}"><h2>${esc(l.name)}</h2><p class="sub">Shown to new joiners who ask where to collect their laptop or where the office is.</p>
+    ${["address","laptop_collection_point","laptop_collection_hours","it_desk","reception"].map(f => `<label>${f.replaceAll("_"," ")}</label><input data-f="${f}" value="${esc(l[f])}" style="margin-bottom:8px">`).join("")}
+    <button class="btn sm" data-saveloc="${l.id}">Save</button></div>`).join("")
+  + `<div class="card"><h2>Onboarding checklist template</h2><table><thead><tr><th>Day</th><th>Task</th><th>Details</th><th>Owner</th><th></th></tr></thead><tbody>
+    ${d.template_tasks.map(t => `<tr><td>${t.day}</td><td>${esc(t.title)}</td><td>${esc(t.details)}</td><td>${esc(t.owner)}</td><td><button class="btn ghost sm" data-deltask="${t.id}">Remove</button></td></tr>`).join("")}</tbody></table>
+    <div class="row" style="margin-top:10px"><div><label>Day</label><input id="t_day" type="number" value="0"></div><div><label>Task</label><input id="t_title"></div><div><label>Details</label><input id="t_det"></div><div><label>Owner</label><input id="t_own" value="HR"></div></div>
+    <button class="btn sm" id="t_add">Add task</button></div>
+  <div class="card"><h2>Important contacts</h2><table><thead><tr><th>Category</th><th>Name</th><th>Email</th><th>Phone</th><th>Hours</th></tr></thead><tbody>
+    ${d.contacts.map(c => `<tr><td>${esc(c.category)}</td><td>${esc(c.name)}</td><td>${esc(c.email)}</td><td>${esc(c.phone)}</td><td>${esc(c.hours)}</td></tr>`).join("")}</tbody></table>
+    <div class="row" style="margin-top:10px"><div><label>Category</label><input id="c_cat" placeholder="HR, IT, Payroll…"></div><div><label>Name</label><input id="c_name"></div><div><label>Email</label><input id="c_email"></div><div><label>Phone</label><input id="c_phone"></div><div><label>Hours</label><input id="c_hours"></div></div>
+    <button class="btn sm" id="c_add">Add contact</button></div>`;
+  $("#view").onclick = async e => {
+    if (e.target.dataset.saveloc) { const id = e.target.dataset.saveloc, body = {};
+      document.querySelectorAll(`[data-loc="${id}"] [data-f]`).forEach(el => body[el.dataset.f] = el.value);
+      await api(`/admin/api/locations/${id}`, { method: "PATCH", body: JSON.stringify(body) }); toast("Saved"); }
+    if (e.target.dataset.deltask) { await api(`/admin/api/onboarding/tasks/${e.target.dataset.deltask}`, { method: "DELETE" }); onboarding(); }
+    if (e.target.id === "t_add") { await api("/admin/api/onboarding/tasks", { method: "POST", body: JSON.stringify({ day: +$("#t_day").value, title: $("#t_title").value, details: $("#t_det").value, owner: $("#t_own").value }) }); onboarding(); }
+    if (e.target.id === "c_add") { await api("/admin/api/contacts", { method: "POST", body: JSON.stringify({ category: $("#c_cat").value, name: $("#c_name").value, email: $("#c_email").value, phone: $("#c_phone").value, hours: $("#c_hours").value }) }); onboarding(); }
+  };
+}
+
+async function employees() {
+  const list = await api("/admin/api/employees");
+  $("#view").innerHTML = `<div class="card"><h2>Employees</h2><p class="sub"><b>Synthetic test data:</b> these people and their HR records are invented (Overview → dataset). To test with real accounts, set an employee's email to the user's Entra sign-in name. The record binds to their Entra object ID on first sign-in.</p>
+  <table><thead><tr><th>Code</th><th>Name</th><th>Designation</th><th>Department</th><th>Sign-in email</th><th>Linked</th><th></th></tr></thead><tbody>
+  ${list.map(e => `<tr><td>${esc(e.emp_code)}</td><td>${esc(e.name)}</td><td>${esc(e.designation)}</td><td>${esc(e.department)}</td>
+   <td><input data-email="${esc(e.emp_code)}" value="${esc(e.email)}"></td><td>${e.linked_to_entra ? '<span class="ok">✓</span>' : '<span class="muted">-</span>'}</td>
+   <td><button class="btn ghost sm" data-link="${esc(e.emp_code)}">Save</button></td></tr>`).join("")}</tbody></table></div>`;
+  $("#view").onclick = async e => { const c = e.target.dataset.link; if (!c) return;
+    await api(`/admin/api/employees/${c}/link`, { method: "POST", body: JSON.stringify({ email: document.querySelector(`[data-email="${c}"]`).value }) }); toast("Saved"); employees(); };
+}
+
+async function escalations() {
+  const list = await api("/admin/api/escalations");
+  $("#view").innerHTML = `<div class="card"><h2>Escalations</h2><p class="sub">Questions AskVKnow couldn't answer, or sensitive matters routed to a person. Questions are PII-masked.</p>
+  <table><thead><tr><th>Ticket</th><th>Employee</th><th>Question</th><th>Created</th><th>Status</th><th>Resolution</th><th></th></tr></thead><tbody>
+  ${list.map(e => `<tr><td><b>${esc(e.ticket)}</b></td><td>${esc(e.employee)}<div class="muted">${esc(e.email)}</div></td><td style="max-width:320px">${esc(e.question)}</td>
+   <td>${esc((e.created_at || "").slice(0, 16).replace("T", " "))}</td>
+   <td><select data-st="${e.id}">${["Open","In progress","Resolved","Closed"].map(s => `<option ${s === e.status ? "selected" : ""}>${s}</option>`).join("")}</select></td>
+   <td><input data-res="${e.id}" value="${esc(e.resolution)}"></td><td><button class="btn ghost sm" data-esc="${e.id}">Save</button></td></tr>`).join("") || '<tr><td colspan="7" class="muted">No escalations</td></tr>'}</tbody></table></div>`;
+  $("#view").onclick = async e => { const id = e.target.dataset.esc; if (!id) return;
+    await api(`/admin/api/escalations/${id}`, { method: "PATCH", body: JSON.stringify({ status: document.querySelector(`[data-st="${id}"]`).value, resolution: document.querySelector(`[data-res="${id}"]`).value }) }); toast("Saved"); };
+}
+
+async function auditlog() {
+  const [rows, chain] = await Promise.all([api("/admin/api/audit?limit=300"), api("/admin/api/audit/verify")]);
+  $("#view").innerHTML = `<div class="card"><h2>Audit log</h2><p class="sub">Every question, data access, denial, block and admin change. Hash-chained: chain status
+   <b class="${chain.valid ? "ok" : "bad"}">${chain.valid ? "intact" : "BROKEN at #" + chain.broken_at_id}</b> (${chain.checked} rows checked).
+   ${me.roles.includes("admin") ? '<a href="#" id="exp">Export CSV</a>' : ""}</p>
+   <div class="row"><div><label>Filter decision</label><select id="f_dec"><option value="">all</option><option>allow</option><option>deny</option><option>block</option></select></div></div>
+  <table><thead><tr><th>Time (UTC)</th><th>Actor</th><th>Action</th><th>Resource</th><th>Decision</th><th>Reason / detail</th></tr></thead><tbody id="arows"></tbody></table></div>`;
+  const render = list => $("#arows").innerHTML = list.map(r => `<tr><td class="mono">${esc((r.ts || "").slice(0, 19).replace("T", " "))}</td><td>${esc(r.actor)}<div class="muted">${esc(r.channel)}</div></td>
+    <td>${esc(r.action)}</td><td>${esc(r.resource)}</td><td class="${esc(r.decision)}">${esc(r.decision)}</td><td style="max-width:380px"><div>${esc(r.reason)}</div><div class="muted mono">${esc(r.detail)}</div></td></tr>`).join("");
+  render(rows);
+  $("#f_dec").onchange = async e => render(await api("/admin/api/audit?limit=300" + (e.target.value ? "&decision=" + e.target.value : "")));
+  const ex = $("#exp"); if (ex) ex.onclick = async ev => { ev.preventDefault(); const csv = await api("/admin/api/audit/export.csv");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" })); a.download = "askvknow-audit.csv"; a.click(); };
+}
+
+start();
+</script>
+</body>
+</html>

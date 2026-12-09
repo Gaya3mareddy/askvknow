@@ -1,0 +1,438 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "AskVKnow",
+    "version": "1.0.0",
+    "description": "Identity-aware HR and IT answers for the signed-in employee, with backend access control, citations and escalation."
+  },
+  "host": "{{API_HOST}}",
+  "basePath": "/",
+  "schemes": [
+    "https"
+  ],
+  "consumes": [
+    "application/json"
+  ],
+  "produces": [
+    "application/json"
+  ],
+  "securityDefinitions": {
+    "oauth2_auth": {
+      "type": "oauth2",
+      "flow": "accessCode",
+      "authorizationUrl": "https://login.microsoftonline.com/common/oauth2/authorize",
+      "tokenUrl": "https://login.windows.net/common/oauth2/authorize",
+      "scopes": {
+        "{{API_SCOPE}}": "Access AskVKnow as the signed-in user"
+      }
+    }
+  },
+  "security": [
+    {
+      "oauth2_auth": [
+        "{{API_SCOPE}}"
+      ]
+    }
+  ],
+  "paths": {
+    "/api/v1/ask": {
+      "post": {
+        "operationId": "askVKnow",
+        "summary": "Ask VKnow",
+        "description": "Answers any HR, IT, onboarding or company-policy question for the SIGNED-IN employee: manager, teammates, department, designation, leave balance and eligibility, holidays, attendance, work-from-home, probation, benefits, IT support, laptop collection, office location, trainings, internal contacts. Returns a ready answer with citations. Use this for every employee question; pass the user's exact words. Never pass another person's identity - the API identifies the user from their sign-in.",
+        "x-ms-visibility": "important",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/AskResponse"
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not permitted"
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/AskRequest"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/me/profile": {
+      "get": {
+        "operationId": "getMyProfile",
+        "summary": "Get my profile",
+        "description": "Signed-in employee's designation, department, office, join date, employment type, work mode and probation end date.",
+        "x-ms-visibility": "important",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/DataResponse"
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not permitted"
+          }
+        }
+      }
+    },
+    "/api/v1/me/manager": {
+      "get": {
+        "operationId": "getMyManager",
+        "summary": "Get my manager",
+        "description": "Signed-in employee's reporting manager (name, title, email).",
+        "x-ms-visibility": "important",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/DataResponse"
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not permitted"
+          }
+        }
+      }
+    },
+    "/api/v1/me/team": {
+      "get": {
+        "operationId": "getMyTeammates",
+        "summary": "Get my teammates",
+        "description": "People who report to the same manager as the signed-in employee.",
+        "x-ms-visibility": "important",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/DataResponse"
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not permitted"
+          }
+        }
+      }
+    },
+    "/api/v1/me/leave": {
+      "get": {
+        "operationId": "getMyLeaveBalance",
+        "summary": "Get my leave balance",
+        "description": "Signed-in employee's leave balances by type for the current year.",
+        "x-ms-visibility": "important",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/DataResponse"
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not permitted"
+          }
+        }
+      }
+    },
+    "/api/v1/me/holidays": {
+      "get": {
+        "operationId": "getMyHolidays",
+        "summary": "Get upcoming holidays",
+        "description": "Upcoming holidays for the signed-in employee's office.",
+        "x-ms-visibility": "important",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/DataResponse"
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not permitted"
+          }
+        }
+      }
+    },
+    "/api/v1/me/wfh": {
+      "get": {
+        "operationId": "getMyWfhEligibility",
+        "summary": "Get my WFH eligibility",
+        "description": "Whether the signed-in employee can work from home and how many days a week.",
+        "x-ms-visibility": "important",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/DataResponse"
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not permitted"
+          }
+        }
+      }
+    },
+    "/api/v1/me/onboarding": {
+      "get": {
+        "operationId": "getMyOnboarding",
+        "summary": "Get my onboarding checklist",
+        "description": "Signed-in employee's onboarding tasks and mandatory trainings.",
+        "x-ms-visibility": "important",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/DataResponse"
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not permitted"
+          }
+        }
+      }
+    },
+    "/api/v1/policies/search": {
+      "get": {
+        "operationId": "searchPolicies",
+        "summary": "Search company policies",
+        "description": "Searches approved company policy documents the signed-in employee is allowed to read. Returns excerpts with citations.",
+        "x-ms-visibility": "important",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "results": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "excerpt": {
+                        "type": "string"
+                      },
+                      "citation": {
+                        "$ref": "#/definitions/Citation"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not permitted"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "type": "string",
+            "x-ms-summary": "Search query",
+            "description": "What to look for in company policies"
+          }
+        ]
+      }
+    },
+    "/api/v1/escalations": {
+      "post": {
+        "operationId": "escalateToHumans",
+        "summary": "Escalate to HR or IT",
+        "description": "Raises a ticket with HR or IT when the employee asks for a person or no answer is available.",
+        "x-ms-visibility": "important",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "ticket": {
+                  "type": "string"
+                },
+                "queue": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in"
+          },
+          "403": {
+            "description": "Not permitted"
+          }
+        },
+        "parameters": [
+          {
+            "name": "body",
+            "in": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/EscalateRequest"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "AskRequest": {
+      "type": "object",
+      "required": [
+        "question"
+      ],
+      "properties": {
+        "question": {
+          "type": "string",
+          "x-ms-summary": "Question",
+          "description": "The employee's question, in their own words"
+        },
+        "conversation_id": {
+          "type": "string",
+          "x-ms-summary": "Conversation ID",
+          "description": "Pass the same value for follow-up questions in one conversation"
+        },
+        "locale": {
+          "type": "string",
+          "x-ms-summary": "Language",
+          "description": "Optional language code: en, hi or te"
+        }
+      }
+    },
+    "EscalateRequest": {
+      "type": "object",
+      "required": [
+        "question"
+      ],
+      "properties": {
+        "question": {
+          "type": "string"
+        },
+        "queue": {
+          "type": "string",
+          "enum": [
+            "HR",
+            "IT"
+          ]
+        }
+      }
+    },
+    "Citation": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "uri": {
+          "type": "string"
+        },
+        "classification": {
+          "type": "string"
+        }
+      }
+    },
+    "AskResponse": {
+      "type": "object",
+      "properties": {
+        "answer": {
+          "type": "string",
+          "description": "Answer to show the user. Show it as-is, keeping citation markers."
+        },
+        "intent": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "conversation_id": {
+          "type": "string"
+        },
+        "blocked": {
+          "type": "boolean"
+        },
+        "dataset": {
+          "type": "string",
+          "description": "Starts with SYNTHETIC while demo data is loaded; say so to the user."
+        },
+        "citations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Citation"
+          }
+        },
+        "escalation": {
+          "type": "object",
+          "properties": {
+            "ticket": {
+              "type": "string"
+            },
+            "queue": {
+              "type": "string"
+            }
+          }
+        },
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "DataResponse": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

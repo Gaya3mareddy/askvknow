@@ -1,0 +1,24 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.19",
+  "version": "1.0.0",
+  "id": "{{M365_APP_ID}}",
+  "developer": {
+    "name": "{{COMPANY_NAME}}",
+    "websiteUrl": "{{API_BASE_URL}}",
+    "privacyUrl": "{{API_BASE_URL}}/",
+    "termsOfUseUrl": "{{API_BASE_URL}}/"
+  },
+  "icons": { "color": "color.png", "outline": "outline.png" },
+  "name": { "short": "AskVKnow", "full": "AskVKnow - HR & IT assistant" },
+  "description": {
+    "short": "Personal answers about your manager, team, leave, policies and IT help.",
+    "full": "AskVKnow answers HR, IT and onboarding questions for the signed-in employee - reporting manager, teammates, leave balance and eligibility, holidays, attendance, work from home, policies with citations, IT support and laptop collection - using authorised company data. Access is enforced by the company's backend, not by the AI."
+  },
+  "accentColor": "#3B4BD8",
+  "copilotAgents": {
+    "declarativeAgents": [ { "id": "askVKnow", "file": "declarativeAgent.json" } ]
+  },
+  "permissions": [ "identity" ],
+  "validDomains": [ "{{API_HOST}}" ]
+}

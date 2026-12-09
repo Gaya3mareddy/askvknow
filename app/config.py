@@ -1,0 +1,97 @@
+"""Central configuration. Every value comes from environment variables (Render
+dashboard in production, .env locally). Nothing secret is hard-coded."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+
+def _bool(name: str, default: bool) -> bool:
+    v = os.getenv(name)
+    return default if v is None else v.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _list(name: str, default: str = "") -> list[str]:
+    return [x.strip() for x in os.getenv(name, default).split(",") if x.strip()]
+
+
+@dataclass(frozen=True)
+class Settings:
+    app_name: str = "AskVKnow"
+    environment: str = field(default_factory=lambda: os.getenv("ENVIRONMENT", "development"))
+
+    # --- Database: SQLite locally, Postgres (e.g. Neon) in production ---
+    database_url: str = field(default_factory=lambda: os.getenv("DATABASE_URL", "sqlite:///./askvknow.db"))
+    seed_synthetic_data: bool = field(default_factory=lambda: _bool("SEED_SYNTHETIC_DATA", True))
+
+    # --- Microsoft Entra ID (the API's own app registration) ---
+    tenant_id: str = field(default_factory=lambda: os.getenv("ENTRA_TENANT_ID", ""))
+    api_client_id: str = field(default_factory=lambda: os.getenv("ENTRA_API_CLIENT_ID", ""))
+    api_client_secret: str = field(default_factory=lambda: os.getenv("ENTRA_API_CLIENT_SECRET", ""))
+    # Accepted token audiences: the app ID URI and the bare client ID.
+    api_audiences: list[str] = field(default_factory=lambda: _list("ENTRA_API_AUDIENCES"))
+    required_scope: str = field(default_factory=lambda: os.getenv("ENTRA_REQUIRED_SCOPE", "access_as_user"))
+    # Extra tenants allowed to call the API (normally empty: single-tenant).
+    allowed_tenants: list[str] = field(default_factory=lambda: _list("ENTRA_ALLOWED_TENANTS"))
+
+    # --- Admin UI (SPA using MSAL.js) ---
+    admin_spa_client_id: str = field(default_factory=lambda: os.getenv("ADMIN_SPA_CLIENT_ID", ""))
+    admin_origins: list[str] = field(default_factory=lambda: _list("ADMIN_ALLOWED_ORIGINS"))
+
+    # --- Directory source: "hr" (built-in HR data service) or "graph" (Entra via OBO) ---
+    directory_source: str = field(default_factory=lambda: os.getenv("DIRECTORY_SOURCE", "hr"))
+
+    # --- Optional LLM for summarising policy excerpts (off by default) ---
+    llm_provider: str = field(default_factory=lambda: os.getenv("LLM_PROVIDER", "none"))  # none | anthropic | azure_openai
+    anthropic_api_key: str = field(default_factory=lambda: os.getenv("ANTHROPIC_API_KEY", ""))
+    anthropic_model: str = field(default_factory=lambda: os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5"))
+    azure_openai_endpoint: str = field(default_factory=lambda: os.getenv("AZURE_OPENAI_ENDPOINT", ""))
+    azure_openai_key: str = field(default_factory=lambda: os.getenv("AZURE_OPENAI_KEY", ""))
+    azure_openai_deployment: str = field(default_factory=lambda: os.getenv("AZURE_OPENAI_DEPLOYMENT", ""))
+
+    # --- Escalation: optional Teams "Workflows" webhook that posts to an HR/IT channel ---
+    hr_escalation_webhook: str = field(default_factory=lambda: os.getenv("HR_ESCALATION_WEBHOOK", ""))
+    it_escalation_webhook: str = field(default_factory=lambda: os.getenv("IT_ESCALATION_WEBHOOK", ""))
+
+    # --- Security knobs ---
+    rate_limit_per_minute: int = field(default_factory=lambda: int(os.getenv("RATE_LIMIT_PER_MINUTE", "30")))
+    injection_block_threshold: int = field(default_factory=lambda: int(os.getenv("INJECTION_BLOCK_THRESHOLD", "3")))
+    rag_min_score: float = field(default_factory=lambda: float(os.getenv("RAG_MIN_SCORE", "1.2")))
+    rag_min_coverage: float = field(default_factory=lambda: float(os.getenv("RAG_MIN_COVERAGE", "0.4")))
+    manager_can_view_team_leave: bool = field(default_factory=lambda: _bool("MANAGER_CAN_VIEW_TEAM_LEAVE", True))
+
+    # --- DEV ONLY: accept locally signed test tokens. Refused in production. ---
+    dev_auth: bool = field(default_factory=lambda: _bool("DEV_AUTH", False))
+    dev_jwks_path: str = field(default_factory=lambda: os.getenv("DEV_JWKS_PATH", ""))
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment.lower() == "production"
+
+    @property
+    def issuers(self) -> list[str]:
+        t = self.tenant_id
+        return [f"https://login.microsoftonline.com/{t}/v2.0", f"https://sts.windows.net/{t}/"]
+
+    @property
+    def audiences(self) -> list[str]:
+        if self.api_audiences:
+            return self.api_audiences
+        return [a for a in (f"api://{self.api_client_id}", self.api_client_id) if self.api_client_id]
+
+    def validate(self) -> None:
+        if self.is_production:
+            if self.dev_auth:
+                raise RuntimeError("DEV_AUTH must be off in production")
+            missing = [n for n, v in {"ENTRA_TENANT_ID": self.tenant_id,
+                                       "ENTRA_API_CLIENT_ID": self.api_client_id}.items() if not v]
+            if missing:
+                raise RuntimeError(f"Missing required settings: {', '.join(missing)}")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    s = Settings()
+    s.validate()
+    return s

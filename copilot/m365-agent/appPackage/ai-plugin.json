@@ -1,0 +1,37 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/copilot/plugin/v2.2/schema.json",
+  "schema_version": "v2.2",
+  "name_for_human": "AskVKnow",
+  "description_for_human": "Personal HR and IT answers for the signed-in employee.",
+  "description_for_model": "Answers HR, IT, onboarding and policy questions about the signed-in employee using the company's authorised systems. The backend enforces all permissions; results may be blocked by policy.",
+  "namespace": "askvknow",
+  "functions": [
+    {
+      "name": "askVKnow",
+      "description": "Answer any HR, IT, onboarding or company policy question for the signed-in employee. Pass the user's exact question. Returns answer text with citations.",
+      "capabilities": {
+        "response_semantics": {
+          "data_path": "$",
+          "properties": { "title": "$.intent", "subtitle": "$.answer" }
+        }
+      }
+    },
+    {
+      "name": "searchPolicies",
+      "description": "Search approved company policy documents that the signed-in employee is allowed to read; returns excerpts and citations."
+    },
+    {
+      "name": "escalateToHumans",
+      "description": "Raise a ticket with HR or IT when the user asks for a person or the answer isn't available.",
+      "capabilities": { "confirmation": { "type": "AdaptiveCard", "title": "Raise a ticket?", "body": "Send this question to the {{function.parameters.queue}} team?" } }
+    }
+  ],
+  "runtimes": [
+    {
+      "type": "OpenApi",
+      "auth": { "type": "OAuthPluginVault", "reference_id": "{{OAUTH_REFERENCE_ID}}" },
+      "spec": { "url": "openapi.yaml" },
+      "run_for_functions": [ "askVKnow", "searchPolicies", "escalateToHumans" ]
+    }
+  ]
+}

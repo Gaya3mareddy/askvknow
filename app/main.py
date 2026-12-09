@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+
+from .config import get_settings
+from .db import Base, SessionLocal, get_engine
+from .routers import admin, employee
+from .seed import seed
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    s = get_settings()
+    Base.metadata.create_all(get_engine())
+    if s.seed_synthetic_data:
+        with SessionLocal() as db:
+            seed(db)
+    yield
+
+
+app = FastAPI(title="AskVKnow API", version="1.0.0", lifespan=lifespan,
+              description="Identity-aware HR/IT assistant API for Copilot Studio and Microsoft 365 Copilot.",
+              docs_url=None if get_settings().is_production else "/docs", redoc_url=None)
+
+if get_settings().admin_origins:
+    app.add_middleware(CORSMiddleware, allow_origins=get_settings().admin_origins, allow_methods=["*"],
+                       allow_headers=["Authorization", "Content-Type"], allow_credentials=False)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+    if request.url.path.startswith("/api") or request.url.path.startswith("/admin/api"):
+        resp.headers["Cache-Control"] = "no-store"
+    else:
+        resp.headers["X-Frame-Options"] = "DENY"
+    return resp
+
+
+@app.exception_handler(Exception)
+async def unhandled(request: Request, exc: Exception):
+    logging.getLogger("askvknow").exception("Unhandled error on %s", request.url.path)
+    return JSONResponse({"detail": "Internal error"}, status_code=500)
+
+
+app.include_router(employee.router)
+app.include_router(admin.router)
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz():
+    return {"status": "ok"}
+
+
+@app.get("/admin", include_in_schema=False)
+def admin_ui():
+    return FileResponse(ROOT / "admin_ui" / "index.html")
+
+
+@app.get("/admin/config.js", include_in_schema=False)
+def admin_config():
+    s = get_settings()
+    api_scope = f"{s.audiences[0]}/{s.required_scope}" if s.audiences else ""
+    js = (f"window.ASKVKNOW_CONFIG={{clientId:{s.admin_spa_client_id!r},tenantId:{s.tenant_id!r},"
+          f"apiScope:{api_scope!r},devAuth:{str(s.dev_auth).lower()}}};")
+    return Response(js, media_type="application/javascript")
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    return {"app": "AskVKnow API", "health": "/healthz", "admin": "/admin"}

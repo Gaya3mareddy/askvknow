@@ -1,0 +1,436 @@
+"""Admin configuration API (used by admin_ui/index.html).
+
+Access requires the Entra app role AskVKnow.Admin (configuration) or AskVKnow.HR
+(escalations and audit, read-only for audit). Every change is audited.
+"""
+from __future__ import annotations
+
+import base64
+import csv
+import io
+import re
+
+import httpx
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import audit, graph, knowledge
+from ..hr_service import dataset_label as hr_dataset_label
+from ..auth import Principal, key_provider, require_role
+from ..config import get_settings
+from ..db import get_db
+from ..models import (AccessPolicy, AuditLog, Contact, Employee, Escalation, KnowledgeSource, Location,
+                      OnboardingTask, RestrictedTopic)
+from ..rbac import RESOURCES, SCOPE_RANK
+
+router = APIRouter(prefix="/admin/api", tags=["admin"])
+admin_only = require_role("admin")
+hr_or_admin = require_role("admin", "hr")
+ROLES = {"employee", "manager", "hr", "it", "admin"}
+
+
+def _log(db, p, action, resource, detail=None):
+    audit.record(db, action=f"admin.{action}", decision="allow", principal=p, resource=resource, detail=detail or {})
+
+
+@router.get("/me")
+def whoami(p: Principal = Depends(hr_or_admin)):
+    return {"name": p.name, "email": p.email, "roles": sorted(p.roles)}
+
+
+# ------------------------------------------------------------------ knowledge sources
+class SourceUpdate(BaseModel):
+    title: str | None = Field(None, max_length=200)
+    classification: str | None = Field(None, pattern="^(public|internal|confidential|restricted)$")
+    allowed_roles: str | None = Field(None, max_length=200)
+    allowed_departments: str | None = Field(None, max_length=300)
+    enabled: bool | None = None
+    uri: str | None = Field(None, max_length=500)
+
+
+def _roles_ok(csv_roles: str) -> str:
+    roles = {r.strip().lower() for r in csv_roles.split(",") if r.strip()}
+    if not roles or roles - ROLES:
+        raise HTTPException(422, f"allowed_roles must be from {sorted(ROLES)}")
+    return ",".join(sorted(roles))
+
+
+def _source_out(s: KnowledgeSource) -> dict:
+    return {"id": s.id, "title": s.title, "source_type": s.source_type, "uri": s.uri, "classification": s.classification,
+            "allowed_roles": s.allowed_roles, "allowed_departments": s.allowed_departments, "enabled": s.enabled,
+            "version": s.version, "owner": s.owner, "flagged": s.flagged, "chunks": len(s.chunks),
+            "updated_at": s.updated_at.isoformat() if s.updated_at else None}
+
+
+@router.get("/knowledge")
+def list_sources(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    return [_source_out(s) for s in db.scalars(select(KnowledgeSource).order_by(KnowledgeSource.title))]
+
+
+@router.post("/knowledge/upload")
+async def upload_source(file: UploadFile = File(...), title: str = Form(...), classification: str = Form("internal"),
+                        allowed_roles: str = Form("employee"), allowed_departments: str = Form(""),
+                        uri: str = Form(""), p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    data = await file.read()
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(413, "Max 5 MB")
+    try:
+        text = knowledge.extract_text(file.filename or "", data)
+        src = knowledge.ingest(db, title=title, text=text, classification=classification,
+                               allowed_roles=_roles_ok(allowed_roles), allowed_departments=allowed_departments,
+                               uri=uri or f"kb://upload/{file.filename}", owner=p.email)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    _log(db, p, "knowledge.upload", f"source:{src.id}", {"title": title, "classification": classification,
+                                                         "flags": src.flagged})
+    return _source_out(src)
+
+
+class SharePointImport(BaseModel):
+    share_url: str = Field(..., max_length=1000, pattern=r"^https://[^/]+\.sharepoint\.com/")
+    title: str = Field(..., max_length=200)
+    classification: str = Field("internal", pattern="^(public|internal|confidential|restricted)$")
+    allowed_roles: str = "employee"
+    allowed_departments: str = ""
+
+
+@router.post("/knowledge/sharepoint")
+def import_sharepoint(body: SharePointImport, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    """Imports one approved file from SharePoint using the ADMIN's own delegated access
+    (OBO). Requires delegated Graph permission Files.Read.All on the API app."""
+    if not get_settings().api_client_secret:
+        raise HTTPException(400, "SharePoint import needs ENTRA_API_CLIENT_SECRET (OBO). See DEPLOY.md.")
+    result = graph._client().acquire_token_on_behalf_of(p.raw_token, ["https://graph.microsoft.com/Files.Read.All"])
+    if "access_token" not in result:
+        raise HTTPException(502, f"Could not get a Graph token: {result.get('error_description', '')[:300]}")
+    token = result["access_token"]
+    share_id = "u!" + base64.urlsafe_b64encode(body.share_url.encode()).decode().rstrip("=")
+    h = {"Authorization": f"Bearer {token}"}
+    meta = httpx.get(f"https://graph.microsoft.com/v1.0/shares/{share_id}/driveItem", headers=h, timeout=15)
+    if meta.status_code >= 400:
+        raise HTTPException(502, f"Graph error {meta.status_code}: {meta.text[:200]}")
+    name = meta.json().get("name", "file")
+    content = httpx.get(f"https://graph.microsoft.com/v1.0/shares/{share_id}/driveItem/content", headers=h,
+                        timeout=30, follow_redirects=True)
+    if content.status_code >= 400:
+        raise HTTPException(502, f"Graph error {content.status_code}")
+    try:
+        text = knowledge.extract_text(name, content.content)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    src = knowledge.ingest(db, title=body.title, text=text, classification=body.classification,
+                           allowed_roles=_roles_ok(body.allowed_roles), allowed_departments=body.allowed_departments,
+                           source_type="sharepoint", uri=body.share_url, owner=p.email)
+    _log(db, p, "knowledge.sharepoint_import", f"source:{src.id}", {"url": body.share_url})
+    return _source_out(src)
+
+
+@router.patch("/knowledge/{source_id}")
+def update_source(source_id: int, body: SourceUpdate, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    s = db.get(KnowledgeSource, source_id)
+    if not s:
+        raise HTTPException(404)
+    changes = body.model_dump(exclude_none=True)
+    if "allowed_roles" in changes:
+        changes["allowed_roles"] = _roles_ok(changes["allowed_roles"])
+    for k, v in changes.items():
+        setattr(s, k, v)
+    db.commit()
+    _log(db, p, "knowledge.update", f"source:{s.id}", changes)
+    return _source_out(s)
+
+
+@router.delete("/knowledge/{source_id}")
+def delete_source(source_id: int, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    s = db.get(KnowledgeSource, source_id)
+    if not s:
+        raise HTTPException(404)
+    title = s.title
+    db.delete(s)
+    db.commit()
+    _log(db, p, "knowledge.delete", f"source:{source_id}", {"title": title})
+    return {"deleted": source_id}
+
+
+# ------------------------------------------------------------------ access policies
+class PolicyIn(BaseModel):
+    resource: str
+    role: str
+    scope: str
+    effect: str = Field("allow", pattern="^(allow|deny)$")
+    description: str = ""
+    enabled: bool = True
+
+
+@router.get("/policies")
+def list_policies(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    rows = db.scalars(select(AccessPolicy).order_by(AccessPolicy.resource, AccessPolicy.role)).all()
+    return {"resources": RESOURCES, "scopes": list(SCOPE_RANK), "roles": sorted(ROLES),
+            "policies": [{"id": r.id, "resource": r.resource, "role": r.role, "scope": r.scope, "effect": r.effect,
+                          "description": r.description, "enabled": r.enabled} for r in rows]}
+
+
+@router.post("/policies")
+def create_policy(body: PolicyIn, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    if body.resource not in RESOURCES or body.role not in ROLES or body.scope not in SCOPE_RANK:
+        raise HTTPException(422, "Invalid resource, role or scope")
+    if body.effect == "allow" and body.role == "employee" and body.scope not in ("self", "all") \
+            and body.resource != "employee.directory":
+        raise HTTPException(422, "Refused: would let ordinary employees read colleagues' personal HR data")
+    if body.effect == "allow" and body.scope == "all" and body.resource != "employee.directory" and body.role in ("employee", "manager"):
+        raise HTTPException(422, "Refused: company-wide personal data access is limited to HR/admin roles")
+    row = AccessPolicy(**body.model_dump())
+    db.add(row)
+    db.commit()
+    _log(db, p, "policy.create", f"policy:{row.id}", body.model_dump())
+    return {"id": row.id}
+
+
+@router.patch("/policies/{policy_id}")
+def toggle_policy(policy_id: int, enabled: bool, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    row = db.get(AccessPolicy, policy_id)
+    if not row:
+        raise HTTPException(404)
+    row.enabled = enabled
+    db.commit()
+    _log(db, p, "policy.toggle", f"policy:{policy_id}", {"enabled": enabled})
+    return {"id": policy_id, "enabled": enabled}
+
+
+# ------------------------------------------------------------------ restricted topics
+class TopicIn(BaseModel):
+    name: str = Field(..., max_length=120)
+    patterns: str = Field(..., max_length=4000)
+    action: str = Field("block", pattern="^(block|escalate_hr|escalate_it)$")
+    allowed_roles: str = ""
+    message: str = Field(..., max_length=1000)
+    enabled: bool = True
+
+
+def _validate_patterns(patterns: str) -> None:
+    for line in patterns.splitlines():
+        if line.strip():
+            try:
+                re.compile(line.strip())
+            except re.error as exc:
+                raise HTTPException(422, f"Invalid pattern '{line.strip()}': {exc}") from exc
+
+
+@router.get("/topics")
+def list_topics(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    return [{"id": t.id, "name": t.name, "patterns": t.patterns, "action": t.action, "allowed_roles": t.allowed_roles,
+             "message": t.message, "enabled": t.enabled} for t in db.scalars(select(RestrictedTopic))]
+
+
+@router.post("/topics")
+def create_topic(body: TopicIn, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    _validate_patterns(body.patterns)
+    t = RestrictedTopic(**body.model_dump())
+    db.add(t)
+    db.commit()
+    _log(db, p, "topic.create", f"topic:{t.id}", {"name": body.name})
+    return {"id": t.id}
+
+
+@router.put("/topics/{topic_id}")
+def update_topic(topic_id: int, body: TopicIn, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    t = db.get(RestrictedTopic, topic_id)
+    if not t:
+        raise HTTPException(404)
+    _validate_patterns(body.patterns)
+    for k, v in body.model_dump().items():
+        setattr(t, k, v)
+    db.commit()
+    _log(db, p, "topic.update", f"topic:{t.id}", {"name": body.name, "enabled": body.enabled})
+    return {"id": t.id}
+
+
+# ------------------------------------------------------------------ onboarding info, offices, contacts
+class LocationIn(BaseModel):
+    address: str | None = None
+    laptop_collection_point: str | None = None
+    laptop_collection_hours: str | None = None
+    it_desk: str | None = None
+    reception: str | None = None
+
+
+@router.get("/onboarding")
+def onboarding_info(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    locs = db.scalars(select(Location)).all()
+    tasks = db.scalars(select(OnboardingTask).where(OnboardingTask.employee_id.is_(None))
+                       .order_by(OnboardingTask.day_offset)).all()
+    contacts = db.scalars(select(Contact).order_by(Contact.category)).all()
+    return {"locations": [{"id": l.id, "name": l.name, "address": l.address, "laptop_collection_point": l.laptop_collection_point,
+                           "laptop_collection_hours": l.laptop_collection_hours, "it_desk": l.it_desk,
+                           "reception": l.reception} for l in locs],
+            "template_tasks": [{"id": t.id, "day": t.day_offset, "title": t.title, "details": t.details,
+                                "owner": t.owner} for t in tasks],
+            "contacts": [{"id": c.id, "category": c.category, "name": c.name, "email": c.email, "phone": c.phone,
+                          "hours": c.hours, "location_id": c.location_id} for c in contacts]}
+
+
+@router.patch("/locations/{loc_id}")
+def update_location(loc_id: int, body: LocationIn, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    l = db.get(Location, loc_id)
+    if not l:
+        raise HTTPException(404)
+    changes = body.model_dump(exclude_none=True)
+    for k, v in changes.items():
+        setattr(l, k, v)
+    db.commit()
+    _log(db, p, "location.update", f"location:{loc_id}", changes)
+    return {"id": loc_id}
+
+
+class TaskIn(BaseModel):
+    day: int = Field(0, ge=0, le=365)
+    title: str = Field(..., max_length=200)
+    details: str = ""
+    owner: str = "HR"
+
+
+@router.post("/onboarding/tasks")
+def add_task(body: TaskIn, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    t = OnboardingTask(employee_id=None, day_offset=body.day, title=body.title, details=body.details, owner=body.owner)
+    db.add(t)
+    db.commit()
+    _log(db, p, "onboarding.task_add", f"task:{t.id}", body.model_dump())
+    return {"id": t.id}
+
+
+@router.delete("/onboarding/tasks/{task_id}")
+def delete_task(task_id: int, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    t = db.get(OnboardingTask, task_id)
+    if not t or t.employee_id is not None:
+        raise HTTPException(404)
+    db.delete(t)
+    db.commit()
+    _log(db, p, "onboarding.task_delete", f"task:{task_id}")
+    return {"deleted": task_id}
+
+
+class ContactIn(BaseModel):
+    category: str = Field(..., max_length=40)
+    name: str = Field(..., max_length=120)
+    email: str = Field(..., max_length=200)
+    phone: str = ""
+    hours: str = ""
+    location_id: int | None = None
+
+
+@router.post("/contacts")
+def add_contact(body: ContactIn, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    c = Contact(**body.model_dump())
+    db.add(c)
+    db.commit()
+    _log(db, p, "contact.add", f"contact:{c.id}", body.model_dump())
+    return {"id": c.id}
+
+
+# ------------------------------------------------------------------ employees (linking to Entra accounts)
+@router.get("/employees")
+def list_employees(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    return [{"emp_code": e.emp_code, "name": e.full_name, "email": e.email, "designation": e.designation,
+             "department": e.department.name, "linked_to_entra": bool(e.entra_oid), "active": e.is_active}
+            for e in db.scalars(select(Employee).order_by(Employee.emp_code))]
+
+
+class LinkIn(BaseModel):
+    email: str = Field(..., max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@router.post("/employees/{emp_code}/link")
+def link_employee(emp_code: str, body: LinkIn, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    e = db.scalar(select(Employee).where(Employee.emp_code == emp_code))
+    if not e:
+        raise HTTPException(404)
+    e.email, e.entra_oid = body.email.lower(), None  # rebinds on that user's next sign-in
+    db.commit()
+    _log(db, p, "employee.link", f"employee:{emp_code}", {"email": body.email})
+    return {"emp_code": emp_code, "email": e.email}
+
+
+# ------------------------------------------------------------------ audit & escalations
+@router.get("/audit")
+def list_audit(limit: int = 200, decision: str | None = None, actor: str | None = None,
+               p: Principal = Depends(hr_or_admin), db: Session = Depends(get_db)):
+    q = select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 1000))
+    if decision:
+        q = q.where(AuditLog.decision == decision)
+    if actor:
+        q = q.where(AuditLog.actor_email.ilike(f"%{actor}%"))
+    audit.record(db, action="admin.audit_view", decision="allow", principal=p)
+    return [{"id": r.id, "ts": r.ts.isoformat() if r.ts else None, "actor": r.actor_email, "channel": r.channel,
+             "action": r.action, "resource": r.resource, "decision": r.decision, "reason": r.reason,
+             "detail": r.detail} for r in db.scalars(q)]
+
+
+@router.get("/audit/verify")
+def verify_audit(p: Principal = Depends(hr_or_admin), db: Session = Depends(get_db)):
+    return audit.verify_chain(db)
+
+
+@router.get("/audit/export.csv")
+def export_audit(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["id", "ts", "actor", "channel", "action", "resource", "decision", "reason", "detail", "hash"])
+    for r in db.scalars(select(AuditLog).order_by(AuditLog.id)):
+        w.writerow([r.id, r.ts, r.actor_email, r.channel, r.action, r.resource, r.decision, r.reason, r.detail, r.hash])
+    _log(db, p, "audit.export", "audit")
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": "attachment; filename=askvknow-audit.csv"})
+
+
+@router.get("/escalations")
+def list_escalations(p: Principal = Depends(hr_or_admin), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Escalation).order_by(Escalation.id.desc()).limit(500)).all()
+    out = []
+    for e in rows:
+        emp = db.get(Employee, e.employee_id)
+        if "admin" not in p.roles and e.queue != "HR":
+            continue  # HR role sees HR queue only
+        out.append({"id": e.id, "ticket": e.ticket, "queue": e.queue, "status": e.status, "question": e.question,
+                    "employee": emp.full_name if emp else "?", "email": emp.email if emp else "",
+                    "created_at": e.created_at.isoformat() if e.created_at else None, "resolution": e.resolution})
+    return out
+
+
+class EscUpdate(BaseModel):
+    status: str = Field(..., pattern="^(Open|In progress|Resolved|Closed)$")
+    resolution: str = ""
+
+
+@router.patch("/escalations/{esc_id}")
+def update_escalation(esc_id: int, body: EscUpdate, p: Principal = Depends(hr_or_admin), db: Session = Depends(get_db)):
+    e = db.get(Escalation, esc_id)
+    if not e or ("admin" not in p.roles and e.queue != "HR"):
+        raise HTTPException(404)
+    e.status, e.resolution = body.status, body.resolution
+    db.commit()
+    _log(db, p, "escalation.update", e.ticket, body.model_dump())
+    return {"ticket": e.ticket, "status": e.status}
+
+
+# ------------------------------------------------------------------ diagnostics (proves real integration)
+@router.get("/diagnostics")
+def diagnostics(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    s = get_settings()
+    out = {"environment": s.environment, "tenant_id_set": bool(s.tenant_id), "api_client_id_set": bool(s.api_client_id),
+           "accepted_audiences": s.audiences, "required_scope": s.required_scope, "dev_auth": s.dev_auth,
+           "database": s.database_url.split("://")[0], "llm_provider": s.llm_provider,
+           "hr_webhook_set": bool(s.hr_escalation_webhook), "it_webhook_set": bool(s.it_escalation_webhook),
+           "your_token": {"oid": p.oid, "tid": p.tid, "roles": sorted(p.roles), "scopes": sorted(p.scopes)},
+           "your_employee_record": p.employee.emp_code if p.employee else None,
+           "dataset": hr_dataset_label(db) or "no synthetic dataset loaded"}
+    try:
+        key_provider._load()
+        out["entra_signing_keys"] = f"ok ({len(key_provider._keys)} keys)"
+    except Exception as exc:  # noqa: BLE001
+        out["entra_signing_keys"] = f"error: {exc}"
+    out["graph"] = graph.diagnose(p.raw_token) if s.directory_source == "graph" else "disabled (DIRECTORY_SOURCE=hr)"
+    out["audit_chain"] = audit.verify_chain(db)
+    return out

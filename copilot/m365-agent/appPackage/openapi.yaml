@@ -1,0 +1,117 @@
+openapi: 3.0.1
+info:
+  title: AskVKnow
+  version: 1.0.0
+  description: Identity-aware HR and IT answers for the signed-in employee.
+servers:
+  - url: "{{API_BASE_URL}}"
+security:
+  - entra: ["{{API_SCOPE}}"]
+paths:
+  /api/v1/ask:
+    post:
+      operationId: askVKnow
+      summary: Answer an HR, IT, onboarding or policy question for the signed-in employee
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                question: { type: string, description: "The user's exact question" }
+                conversation_id: { type: string, description: "conversation_id from the previous askVKnow result, for follow-ups" }
+                locale: { type: string, description: "Optional language code (en, hi, te)" }
+      responses:
+        "200":
+          description: Answer with citations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  answer: { type: string }
+                  intent: { type: string }
+                  blocked: { type: boolean }
+                  conversation_id: { type: string }
+                  dataset: { type: string, description: "SYNTHETIC TEST DATA ... while demo data is loaded" }
+                  citations:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        title: { type: string }
+                        section: { type: string }
+                        uri: { type: string }
+                  escalation:
+                    type: object
+                    properties:
+                      ticket: { type: string }
+                      queue: { type: string }
+  /api/v1/policies/search:
+    get:
+      operationId: searchPolicies
+      summary: Search company policies the signed-in employee may read
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+          description: What to search for
+      responses:
+        "200":
+          description: Excerpts with citations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        excerpt: { type: string }
+                        citation:
+                          type: object
+                          properties:
+                            title: { type: string }
+                            section: { type: string }
+                            uri: { type: string }
+  /api/v1/escalations:
+    post:
+      operationId: escalateToHumans
+      summary: Raise a ticket with HR or IT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                question: { type: string }
+                queue: { type: string, enum: [HR, IT] }
+      responses:
+        "200":
+          description: Ticket created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ticket: { type: string }
+                  queue: { type: string }
+                  status: { type: string }
+components:
+  securitySchemes:
+    entra:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: "https://login.microsoftonline.com/{{TENANT_ID}}/oauth2/v2.0/authorize"
+          tokenUrl: "https://login.microsoftonline.com/{{TENANT_ID}}/oauth2/v2.0/token"
+          refreshUrl: "https://login.microsoftonline.com/{{TENANT_ID}}/oauth2/v2.0/token"
+          scopes:
+            "{{API_SCOPE}}": Access AskVKnow as the signed-in user
