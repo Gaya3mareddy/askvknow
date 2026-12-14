@@ -25,6 +25,8 @@ system replaces the synthetic one without changing the Teams/Copilot agent, the 
 | Manager, teammates | HR data service | Microsoft Graph (`DIRECTORY_SOURCE=graph`) | `app/graph.py` |
 | Policies | `knowledge/*.md` | SharePoint (admin → Knowledge → import) | `app/knowledge.py` |
 
+Teams can reach AskVKnow through Copilot Studio (needs Copilot Credits) or directly as a Teams bot (`/api/messages`, DEPLOY.md 7B, no credits).
+
 Start with **DEPLOY.md**. Security design: **SECURITY.md**.
 
 ```powershell

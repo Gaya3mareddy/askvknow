@@ -32,6 +32,10 @@ services:
         sync: false
       - key: LLM_PROVIDER
         value: none
+      - key: BOT_APP_ID
+        sync: false
+      - key: BOT_APP_SECRET
+        sync: false
       - key: HR_ESCALATION_WEBHOOK
         sync: false
       - key: IT_ESCALATION_WEBHOOK

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.19",
+  "version": "1.0.0",
+  "id": "{{TEAMS_APP_ID}}",
+  "developer": {
+    "name": "{{COMPANY_NAME}}",
+    "websiteUrl": "{{API_BASE_URL}}",
+    "privacyUrl": "{{API_BASE_URL}}/",
+    "termsOfUseUrl": "{{API_BASE_URL}}/"
+  },
+  "icons": { "color": "color.png", "outline": "outline.png" },
+  "name": { "short": "AskVKnow", "full": "AskVKnow - HR & IT assistant" },
+  "description": {
+    "short": "Personal answers about your manager, team, leave, policies and IT help.",
+    "full": "AskVKnow answers HR, IT and onboarding questions for the signed-in employee - reporting manager, teammates, leave balance and eligibility, holidays, attendance, work from home, policies with citations, IT support and laptop collection - using authorised company data. Access is enforced by the company's backend."
+  },
+  "accentColor": "#3B4BD8",
+  "bots": [
+    {
+      "botId": "{{BOT_APP_ID}}",
+      "scopes": [ "personal" ],
+      "supportsFiles": false,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": [ "personal" ],
+          "commands": [
+            { "title": "Who is my manager?", "description": "Your reporting manager" },
+            { "title": "How many leaves do I have?", "description": "Your leave balance" },
+            { "title": "Where should I collect my laptop?", "description": "Your laptop and the IT desk" },
+            { "title": "Who are my teammates?", "description": "People with the same manager" },
+            { "title": "What is the next holiday?", "description": "Holidays for your office" },
+            { "title": "Can I work from home?", "description": "Your WFH eligibility" }
+          ]
+        }
+      ]
+    }
+  ],
+  "permissions": [ "identity", "messageTeamMembers" ],
+  "validDomains": [ "{{API_HOST}}" ]
+}

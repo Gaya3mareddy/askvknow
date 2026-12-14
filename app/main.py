@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from .config import get_settings
 from .db import Base, SessionLocal, get_engine
-from .routers import admin, employee
+from .routers import admin, employee, teams
 from .seed import seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -57,6 +57,7 @@ async def unhandled(request: Request, exc: Exception):
 
 app.include_router(employee.router)
 app.include_router(admin.router)
+app.include_router(teams.router)
 
 
 @app.get("/healthz", include_in_schema=False)

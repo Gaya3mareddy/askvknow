@@ -18,6 +18,7 @@ os.environ.update({
     "ENVIRONMENT": "test", "DATABASE_URL": os.getenv("TEST_DATABASE_URL", f"sqlite:///{_db}"), "ENTRA_TENANT_ID": TENANT,
     "ENTRA_API_CLIENT_ID": API_ID, "SEED_SYNTHETIC_DATA": "true", "RATE_LIMIT_PER_MINUTE": "1000",
     "LLM_PROVIDER": "none", "DIRECTORY_SOURCE": "hr",
+    "BOT_APP_ID": "bbbbbbbb-0000-1111-2222-333333333333", "BOT_APP_SECRET": "test-bot-secret",
 })
 
 import jwt  # noqa: E402

@@ -54,6 +54,16 @@ class Settings:
     hr_escalation_webhook: str = field(default_factory=lambda: os.getenv("HR_ESCALATION_WEBHOOK", ""))
     it_escalation_webhook: str = field(default_factory=lambda: os.getenv("IT_ESCALATION_WEBHOOK", ""))
 
+    # --- Direct Teams bot (Bot Framework; no Copilot Studio). Off unless both are set. ---
+    bot_app_id: str = field(default_factory=lambda: os.getenv("BOT_APP_ID", "").strip())
+    bot_app_secret: str = field(default_factory=lambda: os.getenv("BOT_APP_SECRET", "").strip())
+    # Tenant that issues the bot's own tokens: the bot's home tenant (single-tenant bots), or
+    # "botframework.com" for a multi-tenant bot registration.
+    bot_token_tenant: str = field(default_factory=lambda: os.getenv("BOT_TOKEN_TENANT", "").strip()
+                                  or os.getenv("ENTRA_TENANT_ID", ""))
+    # Read HR/IT/Admin app roles from Graph for Teams users (needs Application.Read.All on the bot app).
+    bot_graph_roles: bool = field(default_factory=lambda: _bool("BOT_GRAPH_ROLES", True))
+
     # --- Security knobs ---
     rate_limit_per_minute: int = field(default_factory=lambda: int(os.getenv("RATE_LIMIT_PER_MINUTE", "30")))
     injection_block_threshold: int = field(default_factory=lambda: int(os.getenv("INJECTION_BLOCK_THRESHOLD", "3")))

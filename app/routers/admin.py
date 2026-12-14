@@ -425,7 +425,8 @@ def diagnostics(p: Principal = Depends(admin_only), db: Session = Depends(get_db
            "hr_webhook_set": bool(s.hr_escalation_webhook), "it_webhook_set": bool(s.it_escalation_webhook),
            "your_token": {"oid": p.oid, "tid": p.tid, "roles": sorted(p.roles), "scopes": sorted(p.scopes)},
            "your_employee_record": p.employee.emp_code if p.employee else None,
-           "dataset": hr_dataset_label(db) or "no synthetic dataset loaded"}
+           "dataset": hr_dataset_label(db) or "no synthetic dataset loaded",
+           "teams_bot": f"configured (bot {s.bot_app_id})" if s.bot_app_id and s.bot_app_secret else "not configured"}
     try:
         key_provider._load()
         out["entra_signing_keys"] = f"ok ({len(key_provider._keys)} keys)"

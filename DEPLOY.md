@@ -22,12 +22,13 @@ Teams / M365 Copilot ──► Copilot Studio agent  ──(custom connector, us
 
 | Part | Status |
 |---|---|
-| API, security gateway, RBAC, policy search, escalation, audit log | **Built and tested**: 81 automated tests pass (`pytest`) |
+| API, security gateway, RBAC, policy search, escalation, audit log | **Built and tested**: 100 automated tests pass (`pytest`) |
 | Admin dashboard (`/admin`) | **Built**, checked in a browser with a development token |
 | Entra ID token validation | Tested with Entra-format RS256 tokens signed by a test key. **Your tenant isn't verified until** the Diagnostics page (step 6) shows your own token and employee record |
 | Microsoft Graph (manager/team from Entra, OBO) | Code written; **not yet run against a real tenant**. Off by default (`DIRECTORY_SOURCE=hr`) |
 | SharePoint document import | Code written; **not yet run against a real tenant** |
-| Copilot Studio agent + connector | Connector definition and steps provided; **not yet deployed in a tenant** |
+| Copilot Studio agent + connector | Connector created and signed in in the vknowtech tenant; the agent can't run until the environment has Copilot Credits (paid capacity or pay-as-you-go) |
+| Direct Teams bot (`/api/messages`, section 7B) | **Built and tested** with Bot Framework-format tokens and a simulated Bot Connector/Graph (19 tests); **not yet run in real Teams**. Needs no Copilot Credits |
 | Microsoft 365 Copilot agent package | Builds and validates as JSON/YAML; **not yet validated against Microsoft's schema** (do that in Teams Developer Portal → Apps → Import → Validate) |
 | HRMS | **None.** The built-in HR data service holds **synthetic** data for a fictional company (Northwind Analytics India): 100 employees in 8 departments with reporting lines, leave, attendance, WFH rules, holidays, onboarding, laptops, HR/IT contacts and confidential dummy records. Every response carries `"dataset": "SYNTHETIC TEST DATA ..."` |
 | Multilingual | Data answers (manager, leave, laptop, escalation…) have English, Hindi and Telugu templates; policy excerpts come back in the document's language, and Copilot rephrases them in the user's language |
@@ -231,6 +232,36 @@ This writes `dist\copilot-studio-connector\apiDefinition.swagger.json`.
 2. **Channels → Teams and Microsoft 365 Copilot → Add channel** → tick *Make agent available in Microsoft 365 Copilot* → **Availability options → Show to everyone in my org → Submit for admin approval**.
 3. A Teams admin approves it in **Teams admin center → Teams apps → Manage apps → AskVKnow → Publish**, and can pin it with **Setup policies**.
 4. Users find **AskVKnow** in Teams (Apps) and in Microsoft 365 Copilot's agent list. They're signed in automatically. The connector asks for one-time consent on first use.
+
+---
+
+## 7B. Direct Teams bot (no Copilot Studio, no Copilot Credits)
+
+Teams sends each message to `https://<app>.onrender.com/api/messages` through the free Bot Framework; AskVKnow answers
+with the same gateway, permissions and audit log (channel `teams`). No AI rewording: answers are AskVKnow's own text.
+
+**Security:** only requests carrying a Bot Framework token for *your* bot ID, signed by a key endorsed for Teams, from your
+tenant, are accepted. The user is identified by the Entra object ID in that signed request and mapped to their employee
+record exactly like the API does; HR/IT/Admin come from their app-role assignments on **AskVKnow API** (read from Graph).
+
+1. **Register the bot:** https://dev.teams.microsoft.com → **Tools → Bot management → + New bot** → name `AskVKnow` → **Add**.
+   - **Configure → Endpoint address:** `https://<app>.onrender.com/api/messages` → **Save**
+   - **Client secrets → Add a client secret** → copy the value (shown once)
+   - Copy the **Bot ID** (it's an Entra application ID)
+2. **Let the bot read app roles** (for HR/IT/Admin in Teams): Entra → **App registrations → All applications** → the bot's app
+   (same name/ID) → **API permissions → Add → Microsoft Graph → Application permissions → `Application.Read.All`** →
+   **Grant admin consent**. Without it everyone gets employee/manager access only (never more).
+3. **Render → Environment:** `BOT_APP_ID` = Bot ID, `BOT_APP_SECRET` = the secret → **Save, rebuild and deploy**.
+   Admin → Overview shows `teams_bot: configured`.
+4. **Build the Teams app:** `$env:BOT_APP_ID="<bot id>"; $env:API_BASE_URL="https://<app>.onrender.com"; $env:ENTRA_TENANT_ID=...; $env:ENTRA_API_CLIENT_ID=...; python -m app.package_builder`
+   → `dist\askvknow-teams-bot.zip`.
+5. **Allow custom apps** (once): Teams admin center → Teams apps → **Setup policies → Global → Upload custom apps: On**
+   (and Org-wide app settings → custom apps allowed). Can take a few hours to apply.
+6. **Install:** Teams → **Apps → Manage your apps → Upload an app → Upload a custom app** → the zip → **Add** → ask
+   "Who is my manager?". For everyone: Teams admin center → Manage apps → **Upload new app**.
+7. **If there's no reply:** Render logs show `Rejected /api/messages: …` (token/tenant problem) or `Teams reply failed: 401`
+   (the bot's secret, or set `BOT_TOKEN_TENANT=botframework.com` for an old multi-tenant bot). The free Render service
+   sleeps after 15 minutes; the first message after that can time out, so keep the health-check monitor running (section 5).
 
 ---
 

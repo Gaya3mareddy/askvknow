@@ -6,6 +6,7 @@ Run from the project folder (values come from environment variables or a .env fi
 Outputs:
     dist/askvknow-m365-agent.zip          -> upload in Teams / Microsoft 365 admin center
     dist/copilot-studio-connector/*.json         -> import as a custom connector for Copilot Studio
+    dist/askvknow-teams-bot.zip           -> Teams app for the direct bot (only when BOT_APP_ID is set)
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC_AGENT = ROOT / "copilot" / "m365-agent" / "appPackage"
 SRC_STUDIO = ROOT / "copilot" / "studio"
+SRC_TEAMS_BOT = ROOT / "copilot" / "teams-bot"
 DIST = ROOT / "dist"
 
 
@@ -46,6 +48,9 @@ def values() -> dict[str, str]:
         "OAUTH_REFERENCE_ID": os.getenv("OAUTH_REFERENCE_ID", ""),
         "M365_APP_ID": os.getenv("M365_APP_ID", ""),
         "COMPANY_NAME": os.getenv("COMPANY_NAME", "VKnowTech"),
+        "BOT_APP_ID": os.getenv("BOT_APP_ID", ""),
+        # Stable per bot, so uploading a new version updates the same Teams app.
+        "TEAMS_APP_ID": str(uuid.uuid5(uuid.NAMESPACE_URL, "askvknow-teams-bot:" + os.getenv("BOT_APP_ID", ""))),
     }
 
 
@@ -92,6 +97,15 @@ def main() -> int:
         json.loads(content)
         (out / name).write_text(content, encoding="utf-8")
     print(f"Built {zpath.relative_to(ROOT)} and {out.relative_to(ROOT)}/")
+    if vals["BOT_APP_ID"]:
+        bpath = DIST / "askvknow-teams-bot.zip"
+        with zipfile.ZipFile(bpath, "w", zipfile.ZIP_DEFLATED) as z:
+            content = fill((SRC_TEAMS_BOT / "manifest.json").read_text(encoding="utf-8"), vals)
+            json.loads(content)
+            z.writestr("manifest.json", content)
+            for icon in ("color.png", "outline.png"):
+                z.write(SRC_TEAMS_BOT / icon, icon)
+        print(f"Built {bpath.relative_to(ROOT)} (Teams app for bot {vals['BOT_APP_ID']})")
     return 0
 
 
