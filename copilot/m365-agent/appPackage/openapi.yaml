@@ -11,6 +11,7 @@ paths:
   /api/v1/ask:
     post:
       operationId: askVKnow
+      x-openai-isConsequential: false
       summary: Answer an HR, IT, onboarding or policy question for the signed-in employee
       requestBody:
         required: true
@@ -36,6 +37,19 @@ paths:
                   blocked: { type: boolean }
                   conversation_id: { type: string }
                   dataset: { type: string, description: "SYNTHETIC TEST DATA ... while demo data is loaded" }
+                  data:
+                    type: object
+                    description: Structured results. For policy questions, data.excerpts holds the full matching document sections.
+                    properties:
+                      excerpts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: { type: integer, description: "Citation number" }
+                            title: { type: string }
+                            section: { type: string }
+                            text: { type: string, description: "Full text of the matching document section" }
                   citations:
                     type: array
                     items:

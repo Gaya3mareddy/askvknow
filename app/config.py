@@ -54,6 +54,19 @@ class Settings:
     hr_escalation_webhook: str = field(default_factory=lambda: os.getenv("HR_ESCALATION_WEBHOOK", ""))
     it_escalation_webhook: str = field(default_factory=lambda: os.getenv("IT_ESCALATION_WEBHOOK", ""))
 
+    # --- Smart (semantic) search. none = keyword search + HR synonyms (no key needed) ---
+    embedding_provider: str = field(default_factory=lambda: os.getenv("EMBEDDING_PROVIDER", "none").strip().lower())  # none | gemini | openai | azure_openai
+    embedding_model: str = field(default_factory=lambda: os.getenv("EMBEDDING_MODEL", "").strip())
+    embedding_dimensions: int = field(default_factory=lambda: int(os.getenv("EMBEDDING_DIMENSIONS", "768")))
+    gemini_api_key: str = field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip())
+    openai_api_key: str = field(default_factory=lambda: os.getenv("OPENAI_API_KEY", "").strip())
+    azure_openai_embedding_deployment: str = field(default_factory=lambda: os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT", "").strip())
+    rag_min_similarity: float = field(default_factory=lambda: float(os.getenv("RAG_MIN_SIMILARITY", "0.68")))
+    rag_top_k: int = field(default_factory=lambda: int(os.getenv("RAG_TOP_K", "4")))
+    chunk_size: int = field(default_factory=lambda: int(os.getenv("CHUNK_SIZE", "1200")))
+    chunk_overlap: int = field(default_factory=lambda: int(os.getenv("CHUNK_OVERLAP", "200")))
+    max_upload_mb: int = field(default_factory=lambda: int(os.getenv("MAX_UPLOAD_MB", "10")))
+
     # --- Direct Teams bot (Bot Framework; no Copilot Studio). Off unless both are set. ---
     bot_app_id: str = field(default_factory=lambda: os.getenv("BOT_APP_ID", "").strip())
     bot_app_secret: str = field(default_factory=lambda: os.getenv("BOT_APP_SECRET", "").strip())

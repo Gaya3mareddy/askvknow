@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 from .config import get_settings
-from .db import Base, SessionLocal, get_engine
+from .db import Base, SessionLocal, ensure_columns, get_engine
 from .routers import admin, employee, teams
 from .seed import seed
 
@@ -21,10 +21,32 @@ ROOT = Path(__file__).resolve().parent.parent
 async def lifespan(app: FastAPI):
     s = get_settings()
     Base.metadata.create_all(get_engine())
+    ensure_columns()
     if s.seed_synthetic_data:
         with SessionLocal() as db:
             seed(db)
+    _start_background_index()
     yield
+
+
+def _start_background_index() -> None:
+    """Build smart-search vectors for any documents that don't have them yet (after a deploy or a model change)."""
+    from . import embeddings, knowledge
+    if not embeddings.enabled() or get_settings().environment == "test":
+        return
+
+    def run():
+        try:
+            for _ in range(50):
+                with SessionLocal() as db:
+                    out = knowledge.reindex(db)
+                if not out.get("embedded") or not out.get("remaining"):
+                    break
+        except Exception:  # noqa: BLE001
+            logging.getLogger("askvknow").exception("Background smart-search indexing failed")
+
+    import threading
+    threading.Thread(target=run, name="askvknow-index", daemon=True).start()
 
 
 app = FastAPI(title="AskVKnow API", version="1.0.0", lifespan=lifespan,

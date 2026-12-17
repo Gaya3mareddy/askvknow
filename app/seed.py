@@ -276,6 +276,8 @@ def _onboarding(db: Session, e: Employee, trainings_done: bool = False) -> None:
 
 def seed(db: Session, force: bool = False) -> None:
     if db.scalar(select(Employee).limit(1)) and not force:
+        if _real_data_loaded(db):  # HR imported real data: never touch employees again
+            return
         extend(db)
         _apply_user_map(db)
         return
@@ -480,7 +482,7 @@ def load_knowledge_dir(db: Session, folder: Path = KB_DIR) -> int:
                 if ":" in line:
                     k, v = line.split(":", 1)
                     meta[k.strip()] = v.strip()
-        knowledge.ingest(db, title=meta.get("title", path.stem.replace("-", " ").title()), text=body,
+        knowledge.ingest(db, title=meta.get("title", path.stem.replace("-", " ").title()), text=body, embed=False,
                          classification=meta.get("classification", "internal"),
                          allowed_roles=meta.get("roles", "employee"), allowed_departments=meta.get("departments", ""),
                          uri=meta.get("uri", f"kb://{path.name}"), owner=meta.get("owner", "HR"))
@@ -488,12 +490,18 @@ def load_knowledge_dir(db: Session, folder: Path = KB_DIR) -> int:
     return n
 
 
+def _real_data_loaded(db: Session) -> bool:
+    row = db.get(Setting, "dataset_source")
+    return bool(row and row.value == "real")
+
+
 def _apply_user_map(db: Session) -> None:
     mapping = os.getenv("DEMO_USER_MAP", "")
     for pair in [p for p in mapping.split(",") if "=" in p]:
         code, email = (x.strip() for x in pair.split("=", 1))
         e = db.scalar(select(Employee).where(Employee.emp_code == code))
-        if e and e.email.lower() != email.lower():
+        taken = db.scalar(select(Employee).where(Employee.email == email.lower(), Employee.emp_code != code))
+        if e and e.email.lower() != email.lower() and not taken:
             e.email = email.lower()
             e.entra_oid = None
     db.commit()

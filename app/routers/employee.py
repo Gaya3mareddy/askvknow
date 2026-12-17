@@ -155,10 +155,10 @@ def policy_search(q: str = Query(..., min_length=2, max_length=300), p: Principa
     if v.blocked(get_settings().injection_block_threshold):
         audit.record(db, action="api.policy_search", decision="block", principal=p, reason=",".join(v.reasons))
         raise HTTPException(400, "Query rejected by security gateway")
-    hits = knowledge.search(db, p, q, k=3)
+    hits = [h for h in knowledge.search(db, p, q, k=max(get_settings().rag_top_k, 1)) if h.relevant()]
     audit.record(db, action="api.policy_search", decision="allow", principal=p,
                  detail={"q": mask_pii(q)[0], "results": [h.source.title for h in hits]})
-    return {"results": [{"excerpt": h.chunk.text.strip()[:900], "score": round(h.score, 2),
+    return {"results": [{"excerpt": h.chunk.text.strip(), "score": round(h.score, 2), "similarity": h.similarity,
                          "citation": knowledge.citation(h, i + 1)} for i, h in enumerate(hits)]}
 
 

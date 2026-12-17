@@ -104,7 +104,7 @@ async function boot() {
   $("#who").textContent = `${me.email} · ${me.roles.join(", ")}`;
   $("#logoutBtn").onclick = () => pca ? pca.logoutRedirect() : location.reload();
   const isAdmin = me.roles.includes("admin");
-  const tabs = isAdmin ? ["Overview","Knowledge","Access policies","Restricted topics","Onboarding & contacts","Employees","Escalations","Audit log"]
+  const tabs = isAdmin ? ["Overview","Knowledge","HR data import","Access policies","Restricted topics","Onboarding & contacts","Employees","Escalations","Audit log"]
                        : ["Escalations","Audit log"];
   $("#tabs").innerHTML = tabs.map(t => `<button data-t="${t}">${t}</button>`).join("");
   $("#tabs").onclick = e => e.target.dataset.t && show(e.target.dataset.t);
@@ -114,7 +114,7 @@ async function boot() {
 function show(tab) {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
   ({ "Overview": overview, "Knowledge": kb, "Access policies": policies, "Restricted topics": topics,
-     "Onboarding & contacts": onboarding, "Employees": employees, "Escalations": escalations, "Audit log": auditlog })[tab]()
+     "Onboarding & contacts": onboarding, "HR data import": hrimport, "Employees": employees, "Escalations": escalations, "Audit log": auditlog })[tab]()
     .catch(e => $("#view").innerHTML = `<div class="card bad">${esc(e.message)}</div>`);
 }
 
@@ -126,30 +126,63 @@ async function overview() {
 }
 
 async function kb() {
-  const list = await api("/admin/api/knowledge");
+  const [list, idx] = await Promise.all([api("/admin/api/knowledge"), api("/admin/api/knowledge/index")]);
+  const smart = idx.smart_search
+    ? `<span class="chip">on</span> ${esc(idx.provider)} · ${idx.chunks_with_vectors} of ${idx.chunks} sections indexed`
+    : `<span class="chip">off</span> keyword search with HR synonyms. Set EMBEDDING_PROVIDER and an API key on Render to search by meaning.`;
   $("#view").innerHTML = `
-  <div class="card"><h2>Add an approved document</h2><p class="sub">Upload .md, .txt or .docx. Embedded instructions to the AI are stripped and PII is masked at ingestion.</p>
-    <div class="row"><div><label>Title</label><input id="k_title"></div>
+  <div class="card"><h2>Add approved documents</h2><p class="sub">Upload PDF, Word (.docx), .txt or .md, up to 20 files at a time. Each file's name becomes its title, and a file with the same name as an existing document replaces it as a new version. Embedded instructions to the AI are stripped and PII is masked at ingestion. Scanned PDFs (images only) need OCR first.</p>
+    <div class="row"><div><label>Files</label><input type="file" id="k_file" multiple accept=".pdf,.docx,.txt,.md,.markdown"></div>
+      <div><label>Title (single file only, optional)</label><input id="k_title"></div>
+      <div><label>Source link (single file, for citations)</label><input id="k_uri"></div></div>
+    <div class="row">
       <div><label>Classification</label><select id="k_class"><option>public</option><option selected>internal</option><option>confidential</option><option>restricted</option></select></div>
       <div><label>Allowed roles (csv)</label><input id="k_roles" value="employee"></div>
       <div><label>Departments (csv, blank = all)</label><input id="k_depts"></div></div>
-    <div class="row"><div><label>File</label><input type="file" id="k_file"></div><div><label>Source link (SharePoint URL for citations)</label><input id="k_uri"></div></div>
-    <button class="btn" id="k_up">Upload</button>
+    <button class="btn" id="k_up">Upload</button> <span id="k_prog" class="muted"></span>
+    <div id="k_res"></div>
     <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
     <div class="row"><div style="grid-column:span 3"><label>…or import from a SharePoint file link (uses your own access)</label><input id="sp_url" placeholder="https://yourtenant.sharepoint.com/sites/HR/Shared Documents/Policy.docx"></div></div>
     <button class="btn ghost" id="sp_go">Import from SharePoint</button></div>
-  <div class="card"><h2>Knowledge sources</h2><table><thead><tr><th>Title</th><th>Class</th><th>Roles</th><th>Departments</th><th>Chunks</th><th>Ver</th><th>Warnings</th><th>Enabled</th><th></th></tr></thead><tbody>
+  <div class="card"><h2>Smart search</h2><p class="sub">${smart}</p>
+    ${idx.smart_search ? `<button class="btn ghost" id="k_reindex">Rebuild smart search index</button> <span id="k_ri" class="muted"></span>` : ""}</div>
+  <div class="card"><h2>Knowledge sources (${list.length})</h2><table><thead><tr><th>Title</th><th>Class</th><th>Roles</th><th>Departments</th><th>Sections</th><th>Ver</th><th>Warnings</th><th>Enabled</th><th></th></tr></thead><tbody>
   ${list.map(s => `<tr><td><b>${esc(s.title)}</b><div class="muted mono">${esc(s.uri)}</div></td><td><span class="chip">${esc(s.classification)}</span></td>
     <td>${esc(s.allowed_roles)}</td><td>${esc(s.allowed_departments || "all")}</td><td>${s.chunks}</td><td>${s.version}</td>
     <td class="warn" style="max-width:240px">${esc(s.flagged)}</td>
     <td><input type="checkbox" data-src="${s.id}" ${s.enabled ? "checked" : ""}></td>
     <td><button class="btn ghost sm" data-del="${s.id}">Delete</button></td></tr>`).join("")}</tbody></table></div>`;
   $("#k_up").onclick = async () => {
-    const f = $("#k_file").files[0]; if (!f) return toast("Choose a file");
-    const fd = new FormData(); fd.append("file", f); fd.append("title", $("#k_title").value || f.name);
-    fd.append("classification", $("#k_class").value); fd.append("allowed_roles", $("#k_roles").value);
-    fd.append("allowed_departments", $("#k_depts").value); fd.append("uri", $("#k_uri").value);
-    await api("/admin/api/knowledge/upload", { method: "POST", body: fd }); toast("Uploaded"); kb();
+    const files = [...$("#k_file").files]; if (!files.length) return toast("Choose one or more files");
+    if (files.length > 20) return toast("At most 20 files at a time");
+    const common = fd => { fd.append("classification", $("#k_class").value); fd.append("allowed_roles", $("#k_roles").value);
+      fd.append("allowed_departments", $("#k_depts").value); return fd; };
+    $("#k_up").disabled = true; $("#k_prog").textContent = `Uploading ${files.length} file(s)… large PDFs can take a minute`;
+    try {
+      if (files.length === 1) {
+        const fd = common(new FormData()); fd.append("file", files[0]); fd.append("title", $("#k_title").value);
+        fd.append("uri", $("#k_uri").value);
+        await api("/admin/api/knowledge/upload", { method: "POST", body: fd }); toast("Uploaded"); return kb();
+      }
+      const fd = common(new FormData()); files.forEach(f => fd.append("files", f));
+      const r = await api("/admin/api/knowledge/upload-many", { method: "POST", body: fd });
+      await kb();
+      $("#k_res").innerHTML = `<p><b>${r.uploaded} uploaded, ${r.failed} failed</b></p><table><tbody>${r.results.map(x =>
+        `<tr><td>${esc(x.file)}</td><td>${x.ok ? `✓ ${esc(x.title)} (v${x.version}, ${x.chunks} sections)` : `<span class="warn">✗ ${esc(x.error)}</span>`}</td></tr>`).join("")}</tbody></table>`;
+    } catch (e) { toast("Upload failed: " + e.message); }
+    finally { const b = $("#k_up"); if (b) { b.disabled = false; $("#k_prog").textContent = ""; } }
+  };
+  if ($("#k_reindex")) $("#k_reindex").onclick = async () => {
+    $("#k_reindex").disabled = true;
+    try {
+      for (let i = 0; i < 100; i++) {
+        const r = await api("/admin/api/knowledge/reindex", { method: "POST" });
+        if (r.error) { $("#k_ri").textContent = r.error; break; }
+        $("#k_ri").textContent = `${r.remaining} section(s) left…`;
+        if (!r.remaining || !r.embedded) break;
+      }
+      toast("Smart search index is up to date"); kb();
+    } catch (e) { toast("Indexing failed: " + e.message); $("#k_reindex").disabled = false; }
   };
   $("#sp_go").onclick = async () => {
     await api("/admin/api/knowledge/sharepoint", { method: "POST", body: JSON.stringify({ share_url: $("#sp_url").value,
@@ -159,6 +192,54 @@ async function kb() {
   };
   $("#view").onchange = async e => { if (e.target.dataset.src) { await api(`/admin/api/knowledge/${e.target.dataset.src}`, { method: "PATCH", body: JSON.stringify({ enabled: e.target.checked }) }); toast("Saved"); } };
   $("#view").onclick = async e => { if (e.target.dataset.del && confirm("Delete this source permanently?")) { await api(`/admin/api/knowledge/${e.target.dataset.del}`, { method: "DELETE" }); kb(); } };
+}
+
+const IMPORT_KINDS = { employees: "Employees", leave_balances: "Leave balances", holidays: "Holidays" };
+async function hrimport() {
+  $("#view").innerHTML = `
+  <div class="card"><h2>Import real HR data</h2><p class="sub">Replace the synthetic demo data with your company's records from Excel or CSV. Import <b>employees first</b>, then leave balances and holidays. Every file is checked before anything is saved. Salary, bank, PAN, personal phone and date of birth are never imported.</p>
+    <div class="row">
+      <div><label>Data type</label><select id="i_kind">${Object.entries(IMPORT_KINDS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
+      <div><label>Template</label><div><button class="btn ghost sm" id="i_tx">Excel template</button> <button class="btn ghost sm" id="i_tc">CSV template</button></div></div>
+      <div><label>File (.xlsx or .csv)</label><input type="file" id="i_file" accept=".xlsx,.csv"></div></div>
+    <div id="i_emp" class="row"><div style="grid-column:span 3"><label><input type="checkbox" id="i_deact" style="width:auto"> Deactivate employees who are not in this file (for example the synthetic demo people). They are kept, not deleted, and you are never deactivated.</label></div></div>
+    <button class="btn ghost" id="i_check">1. Check file</button> <button class="btn" id="i_save" disabled>2. Import</button>
+    <div id="i_res"></div></div>
+  <div class="card"><h2>Tips</h2><ul class="sub">
+    <li>The <b>email</b> column must be each person's Microsoft 365 sign-in email, so AskVKnow can recognise them.</li>
+    <li>Dates can be YYYY-MM-DD or DD-MM-YYYY. Managers are given by their emp_code.</li>
+    <li>Importing employees removes the "synthetic test data" label from answers.</li>
+    <li>A holiday file replaces the holiday calendar for the year(s) it contains.</li></ul></div>`;
+  const kind = () => $("#i_kind").value;
+  $("#i_kind").onchange = () => { $("#i_emp").style.display = kind() === "employees" ? "" : "none"; $("#i_save").disabled = true; $("#i_res").innerHTML = ""; };
+  $("#i_file").onchange = () => { $("#i_save").disabled = true; $("#i_res").innerHTML = ""; };
+  const download = async fmt => {
+    const t = await getToken();
+    const r = await fetch(`/admin/api/hr-import/template/${kind()}?format=${fmt}`, { headers: { Authorization: `Bearer ${t}` } });
+    if (!r.ok) return toast("Download failed");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob());
+    a.download = `askvknow-${kind()}-template.${fmt}`; a.click(); URL.revokeObjectURL(a.href);
+  };
+  $("#i_tx").onclick = () => download("xlsx"); $("#i_tc").onclick = () => download("csv");
+  const send = async dry => {
+    const f = $("#i_file").files[0]; if (!f) return toast("Choose a file");
+    const fd = new FormData(); fd.append("file", f); fd.append("dry_run", dry ? "true" : "false");
+    fd.append("deactivate_missing", kind() === "employees" && $("#i_deact").checked ? "true" : "false");
+    try {
+      const r = await api(`/admin/api/hr-import/${kind()}`, { method: "POST", body: fd });
+      const verb = r.dry_run ? "would be" : "were";
+      $("#i_res").innerHTML = `<p><b>${r.rows} row(s) read.</b> ${r.valid
+        ? `${r.created} ${verb} added, ${r.updated} ${verb} updated${r.deactivated ? `, ${r.deactivated} ${verb} deactivated` : ""}.`
+        : `<span class="warn">${r.errors.length} problem(s) found. Nothing was saved.</span>`}</p>
+        ${r.errors.length ? `<table><thead><tr><th>Row</th><th>Problem</th></tr></thead><tbody>${r.errors.map(e => `<tr><td>${e.row}</td><td>${esc(e.error)}</td></tr>`).join("")}</tbody></table>` : ""}
+        ${r.warnings.length ? `<ul class="warn">${r.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+        ${r.saved ? `<p>✓ Saved.</p>` : ""}`;
+      $("#i_save").disabled = !(r.dry_run && r.valid);
+      if (r.saved) toast("Imported");
+    } catch (e) { toast("Import failed: " + e.message); }
+  };
+  $("#i_check").onclick = () => send(true);
+  $("#i_save").onclick = () => { if (confirm("Import these records now?")) send(false); };
 }
 
 async function policies() {

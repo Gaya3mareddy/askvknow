@@ -289,6 +289,34 @@ Use this when your users have Microsoft 365 Copilot licences and you want AskVKn
 
 ---
 
+## 9A. Documents, smart search and real HR data (v1.0.1)
+
+**Documents.** Admin dashboard > Knowledge: upload PDF, Word (.docx), .txt or .md, up to 20 files at a time
+(MAX_UPLOAD_MB, default 10 MB each). The file name becomes the title; uploading a file with the same name replaces that
+document as a new version. Scanned PDFs (pictures of pages) have no text and need OCR first.
+
+**Smart search (optional).** Without it, AskVKnow uses keyword search with HR synonyms ("unused holidays" finds
+"carry forward"). To also search by meaning:
+1. Get a key: https://aistudio.google.com/apikey (Gemini free tier). The free tier may use data to improve Google's
+   products; for real HR documents use a paid Gemini key, OpenAI (`EMBEDDING_PROVIDER=openai`, `OPENAI_API_KEY`)
+   or Azure OpenAI (`EMBEDDING_PROVIDER=azure_openai`, `AZURE_OPENAI_EMBEDDING_DEPLOYMENT`).
+2. Render > Environment: `EMBEDDING_PROVIDER=gemini`, `GEMINI_API_KEY=...` > Save and deploy.
+3. Documents are indexed automatically on start; Admin > Knowledge > **Rebuild smart search index** shows progress.
+If the provider fails, answers fall back to keyword search automatically. `RAG_MIN_SIMILARITY` (default 0.68)
+controls how close a match must be: raise it if unrelated documents are cited, lower it if good questions escalate.
+
+**Real HR data.** Admin > HR data import: download the Excel/CSV template, fill it, click **Check file**, fix any
+row errors, then **Import**. Order: employees, then leave balances, then holidays. The email column must be each
+person's Microsoft 365 sign-in email. Importing employees removes the "synthetic test data" label; tick
+"Deactivate employees who are not in this file" to switch off the demo people (kept, not deleted). Salary, bank,
+PAN, personal phone and date of birth are never imported. After the switch, set `SEED_SYNTHETIC_DATA=false` and
+remove `DEMO_USER_MAP` on Render.
+
+**Copilot package 1.0.1.** The askVKnow action is marked non-consequential, so Copilot no longer asks
+"Confirm" for every question (it may still ask once the first time it connects, with an "Always allow" option).
+Raising a ticket still asks. Rebuild the package with the same `M365_APP_ID` and upload it as an update in the
+Teams Developer Portal.
+
 ## 9. Escalations into a Teams channel (optional)
 
 1. In the HR team's channel → **⋯ → Workflows → "Post to a channel when a webhook request is received"** → finish → copy the URL.

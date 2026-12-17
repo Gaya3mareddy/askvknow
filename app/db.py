@@ -55,3 +55,27 @@ def get_db() -> Iterator[Session]:
         yield db
     finally:
         db.close()
+
+
+# Columns added after the first release. create_all() makes new tables but never alters
+# existing ones, so add missing columns here (safe to run on every start, SQLite or Postgres).
+_ADDED_COLUMNS = {
+    "knowledge_chunks": {"embedding": "TEXT", "embedding_model": "VARCHAR(80) DEFAULT ''"},
+}
+
+
+def ensure_columns(engine=None) -> list[str]:
+    from sqlalchemy import inspect, text
+    engine = engine or get_engine()
+    added = []
+    insp = inspect(engine)
+    for table, cols in _ADDED_COLUMNS.items():
+        if not insp.has_table(table):
+            continue
+        existing = {c["name"] for c in insp.get_columns(table)}
+        for name, ddl in cols.items():
+            if name not in existing:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+                added.append(f"{table}.{name}")
+    return added

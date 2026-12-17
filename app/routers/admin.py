@@ -12,12 +12,12 @@ import re
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import audit, graph, knowledge
+from .. import audit, graph, hr_import, knowledge
 from ..hr_service import dataset_label as hr_dataset_label
 from ..auth import Principal, key_provider, require_role
 from ..config import get_settings
@@ -70,23 +70,93 @@ def list_sources(p: Principal = Depends(admin_only), db: Session = Depends(get_d
     return [_source_out(s) for s in db.scalars(select(KnowledgeSource).order_by(KnowledgeSource.title))]
 
 
+def _max_bytes() -> int:
+    return get_settings().max_upload_mb * 1024 * 1024
+
+
+def _title_from(filename: str) -> str:
+    stem = re.sub(r"\.[^.]+$", "", filename.rsplit("/", 1)[-1].rsplit("\\", 1)[-1])
+    return re.sub(r"[_-]+", " ", stem).strip()[:200] or "Untitled document"
+
+
+def _ingest_file(db: Session, p: Principal, filename: str, data: bytes, *, title: str, classification: str,
+                 allowed_roles: str, allowed_departments: str, uri: str, replace: bool) -> KnowledgeSource:
+    if len(data) > _max_bytes():
+        raise ValueError(f"File is larger than {get_settings().max_upload_mb} MB")
+    text = knowledge.extract_text(filename, data)
+    existing = db.scalar(select(KnowledgeSource).where(KnowledgeSource.title == title)) if replace else None
+    if existing is not None:  # same title -> new version of that document, keeps its permissions
+        return knowledge.ingest(db, title=title, text=text, source=existing)
+    return knowledge.ingest(db, title=title, text=text, classification=classification,
+                            allowed_roles=allowed_roles, allowed_departments=allowed_departments,
+                            uri=uri or f"kb://upload/{filename}", owner=p.email)
+
+
 @router.post("/knowledge/upload")
-async def upload_source(file: UploadFile = File(...), title: str = Form(...), classification: str = Form("internal"),
+async def upload_source(file: UploadFile = File(...), title: str = Form(""), classification: str = Form("internal"),
                         allowed_roles: str = Form("employee"), allowed_departments: str = Form(""),
                         uri: str = Form(""), p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
     data = await file.read()
-    if len(data) > 5 * 1024 * 1024:
-        raise HTTPException(413, "Max 5 MB")
+    if len(data) > _max_bytes():
+        raise HTTPException(413, f"Max {get_settings().max_upload_mb} MB")
+    title = title.strip() or _title_from(file.filename or "")
     try:
-        text = knowledge.extract_text(file.filename or "", data)
-        src = knowledge.ingest(db, title=title, text=text, classification=classification,
-                               allowed_roles=_roles_ok(allowed_roles), allowed_departments=allowed_departments,
-                               uri=uri or f"kb://upload/{file.filename}", owner=p.email)
+        src = _ingest_file(db, p, file.filename or "", data, title=title, classification=classification,
+                           allowed_roles=_roles_ok(allowed_roles), allowed_departments=allowed_departments,
+                           uri=uri, replace=False)
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(422, str(exc)) from exc
     _log(db, p, "knowledge.upload", f"source:{src.id}", {"title": title, "classification": classification,
                                                          "flags": src.flagged})
     return _source_out(src)
+
+
+MAX_FILES_PER_BATCH = 20
+
+
+@router.post("/knowledge/upload-many")
+async def upload_many(files: list[UploadFile] = File(...), classification: str = Form("internal"),
+                      allowed_roles: str = Form("employee"), allowed_departments: str = Form(""),
+                      replace_existing: bool = Form(True), p: Principal = Depends(admin_only),
+                      db: Session = Depends(get_db)):
+    """Upload up to 20 files at once. Each file's name becomes its title; a file whose title already exists
+    replaces that document (new version) when replace_existing is on. One bad file doesn't stop the rest."""
+    if len(files) > MAX_FILES_PER_BATCH:
+        raise HTTPException(413, f"Upload at most {MAX_FILES_PER_BATCH} files at a time")
+    roles = _roles_ok(allowed_roles)
+    if classification not in knowledge.CLASSIFICATIONS:
+        raise HTTPException(422, "invalid classification")
+    results = []
+    for f in files:
+        name = f.filename or "file"
+        data = await f.read()
+        try:
+            src = _ingest_file(db, p, name, data, title=_title_from(name), classification=classification,
+                               allowed_roles=roles, allowed_departments=allowed_departments, uri="",
+                               replace=replace_existing)
+            results.append({"file": name, "ok": True, "id": src.id, "title": src.title, "version": src.version,
+                            "chunks": len(src.chunks), "flagged": bool(src.flagged)})
+        except Exception as exc:  # noqa: BLE001 - report per file
+            db.rollback()
+            results.append({"file": name, "ok": False, "error": str(exc)[:300]})
+    ok = [r for r in results if r["ok"]]
+    _log(db, p, "knowledge.upload_many", "knowledge", {"files": len(files), "ok": len(ok),
+                                                     "titles": [r["title"] for r in ok]})
+    return {"uploaded": len(ok), "failed": len(results) - len(ok), "results": results}
+
+
+@router.get("/knowledge/index")
+def index_status(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    return knowledge.index_status(db)
+
+
+@router.post("/knowledge/reindex")
+def reindex(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    """Build smart-search vectors for chunks that don't have one yet (200 per call; call until remaining = 0)."""
+    out = knowledge.reindex(db)
+    _log(db, p, "knowledge.reindex", "knowledge", out)
+    return out
 
 
 class SharePointImport(BaseModel):
@@ -415,6 +485,41 @@ def update_escalation(esc_id: int, body: EscUpdate, p: Principal = Depends(hr_or
     return {"ticket": e.ticket, "status": e.status}
 
 
+# ------------------------------------------------------------------ real HR data import (Excel / CSV)
+@router.get("/hr-import/template/{kind}")
+def hr_import_template(kind: str, format: str = "xlsx", p: Principal = Depends(admin_only)):
+    if kind not in hr_import.KINDS:
+        raise HTTPException(404, f"kind must be one of {list(hr_import.KINDS)}")
+    if format == "csv":
+        return Response(hr_import.template_csv(kind), media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="askvknow-{kind}-template.csv"'})
+    return Response(hr_import.template_xlsx(kind),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="askvknow-{kind}-template.xlsx"'})
+
+
+@router.post("/hr-import/{kind}")
+async def hr_import_upload(kind: str, file: UploadFile = File(...), dry_run: bool = Form(True),
+                           deactivate_missing: bool = Form(False), p: Principal = Depends(admin_only),
+                           db: Session = Depends(get_db)):
+    """Check (dry_run=true) or save (dry_run=false) an employees / leave_balances / holidays file."""
+    if kind not in hr_import.KINDS:
+        raise HTTPException(404, f"kind must be one of {list(hr_import.KINDS)}")
+    data = await file.read()
+    if len(data) > _max_bytes():
+        raise HTTPException(413, f"Max {get_settings().max_upload_mb} MB")
+    try:
+        out = hr_import.run(db, kind, file.filename or "", data, dry_run=dry_run,
+                            deactivate_missing=deactivate_missing, protect_email=p.email)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(422, str(exc)) from exc
+    audit.record(db, action=f"admin.hr_import.{kind}", decision="allow", principal=p, resource="hr_data",
+                 detail={k: out[k] for k in ("dry_run", "rows", "valid", "saved", "created", "updated", "deactivated")}
+                 | {"file": file.filename, "errors": len(out["errors"])})
+    return out
+
+
 # ------------------------------------------------------------------ diagnostics (proves real integration)
 @router.get("/diagnostics")
 def diagnostics(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
@@ -426,7 +531,8 @@ def diagnostics(p: Principal = Depends(admin_only), db: Session = Depends(get_db
            "your_token": {"oid": p.oid, "tid": p.tid, "roles": sorted(p.roles), "scopes": sorted(p.scopes)},
            "your_employee_record": p.employee.emp_code if p.employee else None,
            "dataset": hr_dataset_label(db) or "no synthetic dataset loaded",
-           "teams_bot": f"configured (bot {s.bot_app_id})" if s.bot_app_id and s.bot_app_secret else "not configured"}
+           "teams_bot": f"configured (bot {s.bot_app_id})" if s.bot_app_id and s.bot_app_secret else "not configured",
+           "smart_search": knowledge.index_status(db)}
     try:
         key_provider._load()
         out["entra_signing_keys"] = f"ok ({len(key_provider._keys)} keys)"

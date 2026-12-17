@@ -202,6 +202,9 @@ class KnowledgeChunk(Base):
     ordinal: Mapped[int] = mapped_column(Integer)
     section: Mapped[str] = mapped_column(String(200), default="")
     text: Mapped[str] = mapped_column(Text)
+    # Smart search: the chunk's meaning as a vector (JSON list of floats) and the model that made it.
+    embedding: Mapped[str | None] = mapped_column(Text, nullable=True)
+    embedding_model: Mapped[str] = mapped_column(String(80), default="")
     source: Mapped[KnowledgeSource] = relationship(back_populates="chunks")
 
 

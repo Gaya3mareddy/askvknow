@@ -3,73 +3,172 @@
 Order of operations for every search:
   1. Build the set of sources the caller may read (role, department, classification)
      -> SQL filter. Chunks from other sources are never loaded into memory.
-  2. Score only those chunks (BM25). Document statistics are computed over the
-     permitted set, so scores leak nothing about restricted documents.
+  2. Score only those chunks:
+       - keyword relevance (BM25) with HR synonyms ("unused" also matches "carry forward"),
+       - meaning similarity (vectors) when smart search is configured (app/embeddings.py).
+     Document statistics are computed over the permitted set, so scores leak nothing
+     about restricted documents.
   3. Return excerpts + citations. Documents were sanitised at ingestion
      (embedded instructions removed, PII masked).
 """
 from __future__ import annotations
 
 import io
+import logging
 import math
 import re
 from collections import Counter
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
+from . import embeddings
 from .auth import Principal
+from .config import get_settings
 from .gateway import sanitise_document
 from .models import KnowledgeChunk, KnowledgeSource, utcnow
+
+log = logging.getLogger("askvknow.knowledge")
 
 STOP = set("""a an the is are was were be been of to in on for and or with at by from as it this that these those
 i me my we our you your he she they them their what which who whom how when where why do does did can could
 should would will shall may might have has had not no yes please tell about any some get""".split())
 
 CLASSIFICATIONS = ["public", "internal", "confidential", "restricted"]
+SUPPORTED_EXTENSIONS = (".md", ".markdown", ".txt", ".docx", ".pdf")
+
+
+def _stem(w: str) -> str:
+    for suf in ("ing", "ies", "es", "ed", "s"):
+        if len(w) > len(suf) + 3 and w.endswith(suf):
+            return w[: -len(suf)] + ("y" if suf == "ies" else "")
+    return w
 
 
 def tokens(text: str) -> list[str]:
-    out = []
-    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
-        if w in STOP or len(w) < 2:
-            continue
-        for suf in ("ing", "ies", "es", "ed", "s"):
-            if len(w) > len(suf) + 3 and w.endswith(suf):
-                w = w[: -len(suf)] + ("y" if suf == "ies" else "")
-                break
-        out.append(w)
-    return out
+    return [_stem(w) for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in STOP and len(w) >= 2]
 
 
-def chunk_markdown(text: str, max_chars: int = 900) -> list[tuple[str, str]]:
-    chunks, section, buf = [], "Overview", []
+# Everyday words employees use -> words HR documents use. Each group is matched as one idea,
+# so a question counts as covering a term if any word of its group appears in the text.
+_SYNONYM_GROUPS = [
+    "leave vacation holiday pto timeoff off absence",
+    "carry forward unused lapse rollover remaining balance",
+    "encash encashment cash payout",
+    "salary pay payslip payroll ctc compensation wage",
+    "laptop computer device machine asset",
+    "wfh remote home hybrid telework",
+    "reimbursement reimburse claim expense refund",
+    "insurance medical health mediclaim hospital cover",
+    "resign resignation quit exit notice relieving",
+    "manager boss supervisor lead reporting",
+    "joining onboarding join joiner induction first",
+    "password login signin credential sspr reset",
+    "vpn globalprotect remote access",
+    "wifi wireless internet network",
+    "maternity pregnancy pregnant childbirth",
+    "paternity father newborn",
+    "sick ill illness unwell doctor",
+    "travel trip flight hotel booking",
+    "harassment posh bullying unsafe complaint",
+    "probation confirmation trial",
+    "training course learning lms module",
+    "holidays festival calendar",
+]
+SYNONYMS: dict[str, set[str]] = {}
+for _g in _SYNONYM_GROUPS:
+    _words = {_stem(w) for w in _g.split()}
+    for _w in _words:
+        SYNONYMS.setdefault(_w, set()).update(_words)
 
-    def flush():
-        body = "\n".join(buf).strip()
-        if body:
-            for i in range(0, len(body), max_chars):
-                chunks.append((section, body[i:i + max_chars]))
-        buf.clear()
 
-    for line in text.splitlines():
+def expand(term: str) -> set[str]:
+    return SYNONYMS.get(term, {term}) | {term}
+
+
+# --------------------------------------------------------------------------- chunking
+def _split_long(text: str, size: int) -> list[str]:
+    """Split text longer than `size` at sentence (then word) boundaries."""
+    parts, cur = [], ""
+    for sent in re.split(r"(?<=[.!?])\s+", text):
+        while len(sent) > size:  # one very long sentence
+            cut = sent.rfind(" ", 0, size) or size
+            parts.append((cur + " " + sent[:cut]).strip()) if cur else parts.append(sent[:cut])
+            cur, sent = "", sent[cut:].strip()
+        if len(cur) + len(sent) + 1 > size and cur:
+            parts.append(cur.strip())
+            cur = sent
+        else:
+            cur = f"{cur} {sent}".strip()
+    if cur:
+        parts.append(cur.strip())
+    return parts
+
+
+def chunk_markdown(text: str, max_chars: int | None = None, overlap: int | None = None) -> list[tuple[str, str]]:
+    """Split by headings into sections, then pack paragraphs into chunks of up to max_chars,
+    repeating the end of each chunk (about `overlap` characters) at the start of the next so
+    an answer that spans a boundary isn't lost."""
+    s = get_settings()
+    max_chars = max_chars or s.chunk_size
+    overlap = s.chunk_overlap if overlap is None else overlap
+    sections: list[tuple[str, list[str]]] = []
+    section, buf = "Overview", []
+    for line in (text or "").splitlines():
         m = re.match(r"^\s{0,3}#{1,4}\s+(.*)", line)
         if m:
-            flush()
-            section = m.group(1).strip()[:200]
+            sections.append((section, buf))
+            section, buf = m.group(1).strip()[:200], []
         else:
             buf.append(line)
-    flush()
+    sections.append((section, buf))
+
+    chunks: list[tuple[str, str]] = []
+    for sec, lines in sections:
+        paras = [p.strip() for p in re.split(r"\n\s*\n", "\n".join(lines)) if p.strip()]
+        pieces: list[str] = []
+        for p in paras:
+            pieces += _split_long(p, max_chars) if len(p) > max_chars else [p]
+        cur = ""
+        for p in pieces:
+            if cur and len(cur) + len(p) + 2 > max_chars:
+                chunks.append((sec, cur))
+                tail = cur[-overlap:] if overlap else ""
+                if tail and " " in tail:
+                    tail = tail[tail.find(" ") + 1:]
+                cur = (tail + "\n\n" + p).strip() if tail else p
+            else:
+                cur = f"{cur}\n\n{p}".strip()
+        if cur:
+            chunks.append((sec, cur))
     return chunks
+
+
+# --------------------------------------------------------------------------- ingestion
+def _embed_chunks(chunks: list[KnowledgeChunk]) -> int:
+    """Store vectors on chunks; returns how many were embedded (0 if smart search is off or fails)."""
+    if not chunks or not embeddings.enabled():
+        return 0
+    try:
+        vecs = embeddings.embed_texts([f"{c.source.title} - {c.section}\n{c.text}" for c in chunks])
+    except embeddings.EmbeddingError as exc:
+        log.warning("Embedding failed; keyword search still works: %s", exc)
+        return 0
+    mid = embeddings.model_id()
+    for c, v in zip(chunks, vecs):
+        c.embedding, c.embedding_model = embeddings.dumps(v), mid
+    return len(chunks)
 
 
 def ingest(db: Session, *, title: str, text: str, classification: str = "internal", allowed_roles: str = "employee",
            allowed_departments: str = "", source_type: str = "upload", uri: str = "", owner: str = "HR",
-           source: KnowledgeSource | None = None) -> KnowledgeSource:
+           source: KnowledgeSource | None = None, embed: bool = True) -> KnowledgeSource:
     if classification not in CLASSIFICATIONS:
         raise ValueError("invalid classification")
     clean, flags = sanitise_document(text)
+    if not clean.strip():
+        raise ValueError("No readable text found in this file (scanned PDFs need OCR first)")
     if source is None:
         source = KnowledgeSource(title=title, source_type=source_type, uri=uri, classification=classification,
                                  allowed_roles=allowed_roles, allowed_departments=allowed_departments, owner=owner)
@@ -82,10 +181,39 @@ def ingest(db: Session, *, title: str, text: str, classification: str = "interna
     db.flush()
     for i, (section, body) in enumerate(chunk_markdown(clean)):
         source.chunks.append(KnowledgeChunk(ordinal=i, section=section, text=body))
+    db.flush()
+    if embed:
+        _embed_chunks(list(source.chunks))
     db.commit()
     return source
 
 
+def reindex(db: Session, limit: int = 200) -> dict:
+    """Embed chunks that have no vector (or one from another model). Call repeatedly until remaining = 0."""
+    if not embeddings.enabled():
+        return {"enabled": False, "embedded": 0, "remaining": 0, "error": "Smart search is not configured"}
+    mid = embeddings.model_id()
+    stale = or_(KnowledgeChunk.embedding.is_(None), KnowledgeChunk.embedding_model != mid)
+    batch = db.scalars(select(KnowledgeChunk).options(selectinload(KnowledgeChunk.source))
+                       .where(stale).order_by(KnowledgeChunk.id).limit(limit)).all()
+    done = _embed_chunks(batch)
+    db.commit()
+    remaining = len(db.scalars(select(KnowledgeChunk.id).where(stale)).all())
+    out = {"enabled": True, "model": mid, "embedded": done, "remaining": remaining}
+    if batch and not done:
+        out["error"] = "The embedding provider failed; check the API key and quota (see server logs)"
+    return out
+
+
+def index_status(db: Session) -> dict:
+    total = len(db.scalars(select(KnowledgeChunk.id)).all())
+    mid = embeddings.model_id()
+    done = len(db.scalars(select(KnowledgeChunk.id).where(KnowledgeChunk.embedding_model == mid)).all()) if mid else 0
+    return {"smart_search": embeddings.enabled(), "provider": get_settings().embedding_provider, "model": mid,
+            "chunks": total, "chunks_with_vectors": done}
+
+
+# --------------------------------------------------------------------------- permissions
 def _csv(v: str) -> set[str]:
     return {x.strip().lower() for x in (v or "").split(",") if x.strip()}
 
@@ -112,23 +240,30 @@ def permitted_sources(db: Session, principal: Principal) -> list[KnowledgeSource
     return [s for s in rows if can_read(s, principal)]
 
 
+# --------------------------------------------------------------------------- search
 @dataclass
 class Hit:
-    score: float
+    score: float          # keyword relevance (BM25 with synonyms)
     chunk: KnowledgeChunk
     source: KnowledgeSource
-    coverage: float = 0.0  # IDF-weighted share of the question's terms found in this chunk
+    coverage: float = 0.0     # IDF-weighted share of the question's ideas found in this chunk
+    similarity: float = 0.0   # meaning similarity 0..1 (0 when smart search is off)
+    rank: float = 0.0         # combined ranking score
+
+    def relevant(self) -> bool:
+        s = get_settings()
+        keyword_ok = self.score >= s.rag_min_score and self.coverage >= s.rag_min_coverage
+        return keyword_ok or (self.similarity > 0 and self.similarity >= s.rag_min_similarity)
 
 
 def search(db: Session, principal: Principal, query: str, k: int = 3) -> list[Hit]:
     allowed = permitted_sources(db, principal)
     if not allowed:
         return []
-    ids = [s.id for s in allowed]
     by_id = {s.id: s for s in allowed}
-    chunks = db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.source_id.in_(ids))).all()
-    q = tokens(query)
-    if not q or not chunks:
+    chunks = db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.source_id.in_(list(by_id)))).all()
+    q = list(dict.fromkeys(tokens(query)))
+    if not chunks or not q:
         return []
     docs = [tokens(c.section + " " + c.section + " " + by_id[c.source_id].title + " " + c.text) for c in chunks]
     n = len(docs)
@@ -136,21 +271,44 @@ def search(db: Session, principal: Principal, query: str, k: int = 3) -> list[Hi
     df = Counter()
     for d in docs:
         df.update(set(d))
+
+    def idf(t: str) -> float:
+        return math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5))
+
+    # each question term is an "idea": the word itself, plus its synonyms at a lower weight
+    ideas = [(t, expand(t)) for t in q]
+    weights = {t: idf(t) for t in q}
+    q_weight = sum(weights.values()) or 1.0
     k1, b = 1.4, 0.75
-    idf = {t: math.log(1 + (n - df[t] + 0.5) / (df[t] + 0.5)) for t in set(q)}
-    q_weight = sum(idf.values()) or 1.0
-    hits = []
+    qvec = embeddings.query_vector(query)
+    mid = embeddings.model_id()
+
+    hits: list[Hit] = []
     for c, d in zip(chunks, docs):
         tf = Counter(d)
         score, matched = 0.0, 0.0
-        for t in set(q):
-            if t not in tf:
-                continue
-            matched += idf[t]
-            score += idf[t] * tf[t] * (k1 + 1) / (tf[t] + k1 * (1 - b + b * len(d) / avgdl))
-        if score > 0:
-            hits.append(Hit(score, c, by_id[c.source_id], round(matched / q_weight, 3)))
-    hits.sort(key=lambda h: h.score * h.coverage, reverse=True)
+        norm = k1 * (1 - b + b * len(d) / avgdl)
+        for t, group in ideas:
+            best = 0.0
+            for w in group:
+                if w in tf:
+                    factor = 1.0 if w == t else 0.6
+                    best = max(best, factor * idf(w) * tf[w] * (k1 + 1) / (tf[w] + norm))
+            if best:
+                score += best
+                matched += weights[t]
+        sim = 0.0
+        if qvec is not None and c.embedding and c.embedding_model == mid:
+            sim = max(0.0, embeddings.cosine(qvec, embeddings.loads(c.embedding) or []))
+        if score > 0 or sim > 0:
+            hits.append(Hit(score, c, by_id[c.source_id], round(matched / q_weight, 3), round(sim, 4)))
+    if not hits:
+        return []
+    top_kw = max(h.score * h.coverage for h in hits) or 1.0
+    for h in hits:
+        kw = (h.score * h.coverage) / top_kw
+        h.rank = 0.4 * kw + 0.6 * h.similarity if qvec is not None else kw
+    hits.sort(key=lambda h: h.rank, reverse=True)
     return hits[:k]
 
 
@@ -161,22 +319,64 @@ def citation(h: Hit, n: int) -> dict:
             "updated": s.updated_at.date().isoformat() if s.updated_at else None}
 
 
+# --------------------------------------------------------------------------- file reading
+def _docx_text(data: bytes) -> str:
+    import docx  # python-docx
+    d = docx.Document(io.BytesIO(data))
+    lines = []
+    body = d.element.body
+    # walk paragraphs and tables in document order
+    for child in body.iterchildren():
+        tag = child.tag.rsplit("}", 1)[-1]
+        if tag == "p":
+            para = docx.text.paragraph.Paragraph(child, d)
+            style = (para.style.name or "").lower() if para.style is not None else ""
+            txt = para.text.strip()
+            if style.startswith("heading") and txt:
+                lines.append("## " + txt)
+            else:
+                lines.append(para.text)
+                if not txt:
+                    lines.append("")
+        elif tag == "tbl":
+            table = docx.table.Table(child, d)
+            for row in table.rows:
+                cells = [c.text.strip() for c in row.cells]
+                if any(cells):
+                    lines.append(" | ".join(dict.fromkeys(cells)))
+            lines.append("")
+    return "\n".join(lines)
+
+
+def _pdf_text(data: bytes) -> str:
+    from pypdf import PdfReader
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            reader.decrypt("")
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"Couldn't open this PDF: {exc}") from exc
+    pages = []
+    for i, page in enumerate(reader.pages, 1):
+        try:
+            txt = page.extract_text() or ""
+        except Exception:  # noqa: BLE001 - skip unreadable pages
+            txt = ""
+        txt = re.sub(r"[ \t]+\n", "\n", txt).strip()
+        if txt:
+            pages.append(f"## Page {i}\n{txt}")
+    return "\n\n".join(pages)
+
+
 def extract_text(filename: str, data: bytes) -> str:
     name = filename.lower()
     if name.endswith((".md", ".txt", ".markdown")):
         return data.decode("utf-8", errors="replace")
     if name.endswith(".docx"):
-        import docx  # python-docx
-        d = docx.Document(io.BytesIO(data))
-        lines = []
-        for para in d.paragraphs:
-            style = (para.style.name or "").lower() if para.style is not None else ""
-            if style.startswith("heading") and para.text.strip():
-                lines.append("## " + para.text.strip())
-            else:
-                lines.append(para.text)
-        return "\n".join(lines)
-    raise ValueError("Supported formats: .md, .txt, .docx")
+        return _docx_text(data)
+    if name.endswith(".pdf"):
+        return _pdf_text(data)
+    raise ValueError("Supported formats: .pdf, .docx, .txt, .md")
 
 
 def load_with_chunks(db: Session, source_id: int) -> KnowledgeSource | None:

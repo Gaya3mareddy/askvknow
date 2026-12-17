@@ -55,7 +55,7 @@ INTENTS: list[tuple[str, re.Pattern]] = [
     ("manager", re.compile(r"\b(manager|boss|supervisor|reporting to|report to|reports? to)\b|मैनेजर|प्रबंधक|మేనేజర్", re.I)),
     ("team", re.compile(r"\b(team ?mates?|team members?|my team|colleagues|peers|co-?workers)\b|टीम|సహోద్యోగ|టీమ్", re.I)),
     ("laptop", re.compile(r"\b(laptop|machine|device|asset)s?\b.{0,30}\b(collect|pick|get|receive|where)|\b(collect|pick up|get)\b.{0,20}\blaptop|\b(my|assigned|which|what) (laptop|asset)s?\b|\basset tag\b|लैपटॉप|ల్యాప్‌టాప్", re.I)),
-    ("policy", re.compile(r"\b(polic(y|ies)|carry forward|carried forward|encash\w*|how (do|can|should) i apply|how to apply|procedure|process for|rules? (for|on|about))\b|नीति|పాలసీ", re.I)),
+    ("policy", re.compile(r"\b(unused|carry|carried|lapse|lapses|encash\w*|next year|notice period|how much notice|notice do i|rules? for|allowed to|what happens if)\b|\b(polic(y|ies)|carry forward|carried forward|encash\w*|how (do|can|should) i apply|how to apply|procedure|process for|rules? (for|on|about))\b|नीति|పాలసీ", re.I)),
     ("leave_eligibility", re.compile(r"\b(eligib\w*|entitled|can i (take|apply|avail))\b.{0,40}\b(leave|maternity|paternity|sabbatical)|\b(maternity|paternity|bereavement|sabbatical)\b", re.I)),
     ("leave_balance", re.compile(r"\b(leaves?|leave balance|time off|pto|days off)\b|छुट्टी|छुट्टियां|అవకాశ|సెలవ", re.I)),
     ("holidays", re.compile(r"\b(holidays?|festival|public holiday|bank holiday|holiday list|holiday calendar)\b|त्योहार|अवकाश सूची|పండుగ", re.I)),
@@ -496,8 +496,7 @@ def _execute(db: Session, p: Principal, me: Employee, intent: str, question: str
 
 def _rag(db: Session, p: Principal, me: Employee, intent: str, question: str, lang: str, base: dict) -> Answer:
     s = get_settings()
-    hits = knowledge.search(db, p, question, k=3)
-    hits = [h for h in hits if h.score >= s.rag_min_score and h.coverage >= s.rag_min_coverage]
+    hits = [h for h in knowledge.search(db, p, question, k=max(s.rag_top_k, 1)) if h.relevant()]
     if not hits:
         queue = "IT" if intent == "it_support" else "HR"
         esc = create_escalation(db, p, question, queue)
@@ -506,12 +505,21 @@ def _rag(db: Session, p: Principal, me: Employee, intent: str, question: str, la
     cits = [knowledge.citation(h, i + 1) for i, h in enumerate(hits)]
     excerpts = [h.chunk.text.strip() for h in hits]
     text = llm.summarise(question, excerpts, lang)
-    if text is None:  # extractive answer
+    if text is None:  # extractive answer: the best sections in full, so Copilot can write a complete reply
         top = hits[0]
-        text = f"From **{top.source.title}** - {top.chunk.section}:\n\n{excerpts[0][:700]} [1]"
-        if len(hits) > 1:
-            text += "\n\nRelated: " + "; ".join(f"{c['title']} - {c['section']} [{c['id']}]" for c in cits[1:])
-    data = {}
+        text = f"From **{top.source.title}** - {top.chunk.section}:\n\n{excerpts[0]} [1]"
+        shown, budget = 1, 2400 - len(excerpts[0])
+        for i, h in enumerate(hits[1:], 2):
+            close = h.rank >= 0.6 * top.rank
+            if close and len(excerpts[i - 1]) <= budget:
+                text += f"\n\nAlso from **{h.source.title}** - {h.chunk.section}:\n\n{excerpts[i - 1]} [{i}]"
+                budget -= len(excerpts[i - 1])
+                shown = i
+        if len(hits) > shown:
+            text += "\n\nRelated: " + "; ".join(f"{c['title']} - {c['section']} [{c['id']}]" for c in cits[shown:])
+    data: dict = {"excerpts": [{"id": i + 1, "title": h.source.title, "section": h.chunk.section, "text": e}
+                               for i, (h, e) in enumerate(zip(hits, excerpts))],
+                  "search": "smart" if any(h.similarity for h in hits) else "keyword"}
     if intent == "it_support":
         data["it_contacts"] = hr.get_contacts(db, me, "IT")
     return Answer(text, intent if intent != "policy" else "policy", citations=cits, data=data,
