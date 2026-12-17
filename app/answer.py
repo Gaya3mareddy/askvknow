@@ -59,9 +59,9 @@ INTENTS: list[tuple[str, re.Pattern]] = [
     ("manager", re.compile(r"\b(manager|boss|supervisor|reporting to|report to|reports? to)\b|मैनेजर|प्रबंधक|మేనేజర్", re.I)),
     ("team", re.compile(r"\b(team ?mates?|team members?|my team|colleagues|peers|co-?workers)\b|टीम|సహోద్యోగ|టీమ్", re.I)),
     ("laptop", re.compile(r"\b(laptop|machine|device|asset)s?\b.{0,30}\b(collect|pick|get|receive|where)|\b(collect|pick up|get)\b.{0,20}\blaptop|\b(my|assigned|which|what) (laptop|asset)s?\b|\basset tag\b|लैपटॉप|ల్యాప్‌టాప్", re.I)),
-    ("policy", re.compile(r"\b(unused|carry|carried|lapse|lapses|encash\w*|next year|notice period|how much notice|notice do i|rules? for|allowed to|what happens if)\b|\b(polic(y|ies)|carry forward|carried forward|encash\w*|how (do|can|should) i apply|how to apply|procedure|process for|rules? (for|on|about))\b|नीति|పాలసీ", re.I)),
+    ("policy", re.compile(r"\b(unused|carry|carried|lapse|lapses|encash\w*|next year|notice period|how much notice|notice do i|rules? for|allowed to|what happens if|budget|sponsor\w*|reimburs\w*|retakes?|exam fee|referrals?|refer a)\b|\b(polic(y|ies)|carry forward|carried forward|encash\w*|how (do|can|should) i apply|how to apply|procedure|process for|rules? (for|on|about))\b|नीति|పాలసీ", re.I)),
     ("leave_eligibility", re.compile(r"\b(eligib\w*|entitled|can i (take|apply|avail))\b.{0,40}\b(leave|maternity|paternity|sabbatical)|\b(maternity|paternity|bereavement|sabbatical)\b", re.I)),
-    ("leave_balance", re.compile(r"\b(leaves?|leave balance|time off|pto|days off)\b|छुट्टी|छुट्टियां|అవకాశ|సెలవ", re.I)),
+    ("leave_balance", re.compile(r"\b(leaves|leave balance|time off|pto|days off)\b|\b(how many|my|remaining|available|pending)\b.{0,25}\bleave\b|\bleave\b.{0,15}\b(balance|left|remaining|available|do i have)\b|छुट्टी|छुट्टियां|అవకాశ|సెలవ", re.I)),
     ("holidays", re.compile(r"\b(holidays?|festival|public holiday|bank holiday|holiday list|holiday calendar)\b|त्योहार|अवकाश सूची|పండుగ", re.I)),
     ("attendance", re.compile(r"\b(attendance|check[- ]?ins?|punch(ed)?|absent|present days)\b|हाजिरी|హాజరు", re.I)),
     ("wfh", re.compile(r"\b(wfh|work from home|working from home|remote work|hybrid)\b|घर से काम|ఇంటి నుండి", re.I)),
@@ -79,6 +79,14 @@ INTENTS: list[tuple[str, re.Pattern]] = [
 
 LEAVE_TYPES = {"CL": r"casual", "SL": r"sick|medical leave", "EL": r"earned|privilege|annual",
                "ML": r"maternity", "PL": r"paternity", "CO": r"comp(ensatory)?[- ]?off", "BL": r"bereavement"}
+# Company programme words that contain "bonus"/"pay" but are policy questions, not personal pay data
+_POLICY_MONEY = re.compile(r"\breferr\w*\b.{0,30}\bbonus\b|\bbonus\b.{0,30}\breferr\w*\b", re.I)
+
+
+def _sensitive(question: str) -> bool:
+    return bool(SENSITIVE_FIELD_TERMS.search(_POLICY_MONEY.sub(" ", question)))
+
+
 FOLLOW_UP = re.compile(r"^\s*(and|what about|how about|also|then|aur|और|మరి)\b", re.I)
 
 
@@ -231,7 +239,7 @@ def ask(db: Session, p: Principal, question: str, conversation_id: str | None = 
     others = _mentioned_employees(db, question, me)
     if others:
         target = others[0]
-        if SENSITIVE_FIELD_TERMS.search(question):
+        if SENSITIVE_FIELD_TERMS.search(question):  # strict for other people, even "referral bonus"
             return finish(Answer(t("denied_other", lang, what="personal or compensation details"), "denied",
                                  blocked=True, **base), "deny", "sensitive field about another employee",
                           f"employee:{target.emp_code}")
@@ -285,7 +293,7 @@ def ask(db: Session, p: Principal, question: str, conversation_id: str | None = 
                                                              "source": "Employee directory"}, **base))
 
     # own sensitive data -> never served by the bot; point to the system of record
-    if SENSITIVE_FIELD_TERMS.search(question) and re.search(r"\b(my|mine|i)\b|मेरा|मेरी|నా", question, re.I):
+    if _sensitive(question) and re.search(r"\b(my|mine|i)\b|मेरा|मेरी|నా", question, re.I):
         contact = _queue_contact(db, me, "Payroll") if re.search(r"salar|ctc|pay|bonus|bank|pan|वेतन|సైల|జీతం", question, re.I) \
             else _queue_contact(db, me, "HR")
         return finish(Answer("For your security I don't show salary, bank, tax-ID or other personal records in chat. "

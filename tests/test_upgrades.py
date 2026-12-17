@@ -362,3 +362,26 @@ def test_seed_leaves_real_data_alone(restore_dataset):
         db.commit()
         seed(db)
         assert db.get(Setting, "dataset").value == ""
+
+
+# ------------------------------------------------------------------ routing found while testing sample documents
+def test_everyday_questions_reach_documents_not_hr_data(client, ask):
+    body = b"# Transport\n## Company shuttle\nThe shuttle leaves Miyapur Metro at 8:15 AM.\n\n" \
+           b"# Learning\n## Annual learning budget\nEach employee has a learning budget of INR 40,000.\n\n" \
+           b"# Referrals\n## Referral bonus amounts\nA senior engineer referral bonus is INR 50,000."
+    client.post("/admin/api/knowledge/upload", headers=auth(SURESH, **ADMIN),
+                files={"file": ("perks.md", body, "text/markdown")}, data={"title": "Perks Guide"})
+    for q in ("What time does the shuttle leave Miyapur metro?", "What is my annual learning budget?",
+              "How much referral bonus do I get for a senior engineer?"):
+        a = ask(ANANYA, q)
+        assert a["citations"] and a["citations"][0]["title"] == "Perks Guide", (q, a["intent"])
+    assert ask(ANANYA, "How many leaves do I have?")["intent"] == "leave_balance"
+    assert ask(ANANYA, "What is my salary?")["intent"] == "sensitive_self"
+    assert ask(ANANYA, "What is Vikram's referral bonus and salary?")["blocked"]
+
+
+def test_pdf_titles_become_sections():
+    pdf = make_pdf(["Purpose\nThis policy explains how the referral bonus is earned and paid to employees.\n"
+                    "How to refer\nSubmit the candidate CV through the Referrals tab in the careers portal."])
+    sections = [s for s, _ in knowledge.chunk_markdown(knowledge.extract_text("r.pdf", pdf))]
+    assert "Purpose" in sections and "How to refer" in sections

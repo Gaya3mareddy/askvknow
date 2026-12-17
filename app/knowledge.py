@@ -364,8 +364,37 @@ def _pdf_text(data: bytes) -> str:
             txt = ""
         txt = re.sub(r"[ \t]+\n", "\n", txt).strip()
         if txt:
-            pages.append(f"## Page {i}\n{txt}")
+            pages.append(f"## Page {i}\n" + _pdf_headings(txt))
     return "\n\n".join(pages)
+
+
+_HEADING = re.compile(r"^[A-Z][A-Za-z&/()',\- ]{2,60}$")
+
+
+def _pdf_headings(text: str) -> str:
+    """PDFs have no heading markup; short title-like lines (no digits, no full stop) become headings, so answers
+    cite 'Leave Policy - Carry forward' instead of 'Page 2'. Lines are joined back into paragraphs."""
+    out, para = [], []
+    lines = [ln.strip() for ln in text.splitlines()]
+    for idx, ln in enumerate(lines):
+        nxt = lines[idx + 1] if idx + 1 < len(lines) else ""
+        if (ln and _HEADING.match(ln) and len(ln.split()) <= 8 and not ln.endswith((".", ",", ":"))
+                and len(nxt) >= 40 and not _HEADING.match(nxt) and sum(ch.isdigit() for ch in nxt) < len(nxt) / 6):
+            if para:
+                out.append(" ".join(para))
+                para = []
+            out.append(f"### {ln}")
+        elif ln:
+            para.append(ln)
+            if ln.endswith((".", "!", "?", ":")):
+                out.append(" ".join(para))
+                para = []
+        elif para:
+            out.append(" ".join(para))
+            para = []
+    if para:
+        out.append(" ".join(para))
+    return "\n\n".join(out)
 
 
 def extract_text(filename: str, data: bytes) -> str:
