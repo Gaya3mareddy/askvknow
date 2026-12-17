@@ -312,10 +312,36 @@ person's Microsoft 365 sign-in email. Importing employees removes the "synthetic
 PAN, personal phone and date of birth are never imported. After the switch, set `SEED_SYNTHETIC_DATA=false` and
 remove `DEMO_USER_MAP` on Render.
 
-**Copilot package 1.0.1.** The askVKnow action is marked non-consequential, so Copilot no longer asks
+**Copilot package 1.0.2** adds fixed answer cards (leave balance, manager, holidays, profile, etc. show the exact
+figures as a card). **Copilot package 1.0.1.** The askVKnow action is marked non-consequential, so Copilot no longer asks
 "Confirm" for every question (it may still ask once the first time it connects, with an "Always allow" option).
-Raising a ticket still asks. Rebuild the package with the same `M365_APP_ID` and upload it as an update in the
-Teams Developer Portal.
+Raising a ticket still asks. Rebuild the package with the same `M365_APP_ID` and upload it in the Teams Developer Portal. If the portal creates a
+second app with a new ID instead of updating, install the new one, uninstall the old one in Teams (Copilot >
+Agents > ... > Uninstall), delete the old one in the portal, and put the new ID in M365_APP_ID.
+
+## 9B. SharePoint sync (documents folder + HR Excel file), nightly
+
+Admin portal > **SharePoint sync** keeps AskVKnow up to date from SharePoint:
+- **Document folder**: every PDF/Word/.txt/.md in the folder (and 3 levels of subfolders) becomes a document with
+  the permissions you choose. Changed files are re-read, new files added, deleted files switched off.
+- **HR file** (employees, leave balances or holidays): one Excel/CSV file HR keeps updated. It is re-imported when it
+  changes, with the same row checks as a manual import. If any row is wrong nothing is saved and the error shows
+  on the page.
+
+One-time setup (needs a Global Admin / Privileged Role Admin for step 2):
+1. Entra admin center > App registrations > **AskVknow API** > Certificates & secrets > **New client secret**.
+   Copy the value into Render as `ENTRA_API_CLIENT_SECRET` (never paste it in chat or commit it).
+2. Same app > API permissions > Add > Microsoft Graph > **Application permissions** > `Sites.Read.All` >
+   **Grant admin consent**. (Least privilege: use `Sites.Selected` instead and grant the app read access to only
+   the HR site with Graph `POST /sites/{site-id}/permissions`.)
+3. Render > Environment: `SYNC_TOKEN` = a long random value (e.g. run
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"`). Save and deploy.
+4. cron-job.org > Create cronjob:
+   - URL `https://askvknow.onrender.com/api/v1/jobs/sync`, **Advanced**: Request method **POST**, header
+     `X-Sync-Token` = your SYNC_TOKEN, Time zone Asia/Kolkata.
+   - Schedule: every day at **08:15** (after the keep-awake job has woken the server at 08:00).
+   - The job answers 202 at once; results appear on the SharePoint sync page.
+5. Admin portal > SharePoint sync > paste a folder or file link > **Add and sync now**.
 
 ## 9. Escalations into a Teams channel (optional)
 

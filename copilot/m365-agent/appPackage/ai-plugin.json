@@ -12,7 +12,51 @@
       "capabilities": {
         "response_semantics": {
           "data_path": "$",
-          "properties": { "title": "$.intent", "subtitle": "$.answer" }
+          "properties": {
+            "title": "$.card.title",
+            "subtitle": "$.card.subtitle"
+          },
+          "static_template": {
+            "type": "AdaptiveCard",
+            "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+            "version": "1.5",
+            "body": [
+              {
+                "type": "TextBlock",
+                "text": "${card.title}",
+                "weight": "Bolder",
+                "size": "Medium",
+                "wrap": true
+              },
+              {
+                "type": "TextBlock",
+                "text": "${card.subtitle}",
+                "isSubtle": true,
+                "spacing": "None",
+                "wrap": true,
+                "$when": "${card.subtitle != ''}"
+              },
+              {
+                "type": "FactSet",
+                "$when": "${count(card.facts) > 0}",
+                "facts": [
+                  {
+                    "$data": "${card.facts}",
+                    "title": "${title}",
+                    "value": "${value}"
+                  }
+                ]
+              },
+              {
+                "type": "TextBlock",
+                "text": "${dataset}",
+                "isSubtle": true,
+                "size": "Small",
+                "wrap": true,
+                "$when": "${dataset != ''}"
+              }
+            ]
+          }
         }
       }
     },
@@ -23,15 +67,30 @@
     {
       "name": "escalateToHumans",
       "description": "Raise a ticket with HR or IT when the user asks for a person or the answer isn't available.",
-      "capabilities": { "confirmation": { "type": "AdaptiveCard", "title": "Raise a ticket?", "body": "Send this question to the {{function.parameters.queue}} team?" } }
+      "capabilities": {
+        "confirmation": {
+          "type": "AdaptiveCard",
+          "title": "Raise a ticket?",
+          "body": "Send this question to the {{function.parameters.queue}} team?"
+        }
+      }
     }
   ],
   "runtimes": [
     {
       "type": "OpenApi",
-      "auth": { "type": "OAuthPluginVault", "reference_id": "{{OAUTH_REFERENCE_ID}}" },
-      "spec": { "url": "openapi.yaml" },
-      "run_for_functions": [ "askVKnow", "searchPolicies", "escalateToHumans" ]
+      "auth": {
+        "type": "OAuthPluginVault",
+        "reference_id": "{{OAUTH_REFERENCE_ID}}"
+      },
+      "spec": {
+        "url": "openapi.yaml"
+      },
+      "run_for_functions": [
+        "askVKnow",
+        "searchPolicies",
+        "escalateToHumans"
+      ]
     }
   ]
 }

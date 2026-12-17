@@ -65,6 +65,9 @@ class Settings:
     rag_top_k: int = field(default_factory=lambda: int(os.getenv("RAG_TOP_K", "4")))
     chunk_size: int = field(default_factory=lambda: int(os.getenv("CHUNK_SIZE", "1200")))
     chunk_overlap: int = field(default_factory=lambda: int(os.getenv("CHUNK_OVERLAP", "200")))
+    # Shared secret that cron-job.org sends (header X-Sync-Token) to start the nightly SharePoint sync
+    sync_token: str = field(default_factory=lambda: os.getenv("SYNC_TOKEN", "").strip())
+    sync_max_files: int = field(default_factory=lambda: int(os.getenv("SYNC_MAX_FILES", "500")))
     max_upload_mb: int = field(default_factory=lambda: int(os.getenv("MAX_UPLOAD_MB", "10")))
 
     # --- Direct Teams bot (Bot Framework; no Copilot Studio). Off unless both are set. ---

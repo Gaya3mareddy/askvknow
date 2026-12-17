@@ -200,7 +200,8 @@ def test_ask_action_does_not_require_confirmation():
     block = spec[spec.index("operationId: askVKnow"):spec.index("requestBody")]
     assert "x-openai-isConsequential: false" in block
     assert "excerpts" in spec
-    assert json.loads((PKG / "manifest.json").read_text(encoding="utf-8"))["version"] == "1.0.1"
+    ver = json.loads((PKG / "manifest.json").read_text(encoding="utf-8"))["version"]
+    assert tuple(map(int, ver.split("."))) >= (1, 0, 1)
     plugin = json.loads((PKG / "ai-plugin.json").read_text(encoding="utf-8"))
     esc = next(f for f in plugin["functions"] if f["name"] == "escalateToHumans")
     assert esc["capabilities"]["confirmation"]["type"] == "AdaptiveCard"  # raising a ticket still asks

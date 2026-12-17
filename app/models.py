@@ -192,7 +192,32 @@ class KnowledgeSource(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     flagged: Mapped[str] = mapped_column(Text, default="")  # ingestion warnings (e.g. embedded instructions)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # Set for documents that come from a synced SharePoint folder (app/sharepoint_sync.py)
+    sync_source_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    remote_id: Mapped[str] = mapped_column(String(200), default="")
+    remote_etag: Mapped[str] = mapped_column(String(200), default="")
     chunks: Mapped[list["KnowledgeChunk"]] = relationship(back_populates="source", cascade="all, delete-orphan")
+
+
+class SyncSource(Base):
+    """A SharePoint folder of documents, or an HR Excel/CSV file, that AskVKnow re-reads on a schedule."""
+    __tablename__ = "sync_sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(30))  # documents | employees | leave_balances | holidays
+    share_url: Mapped[str] = mapped_column(String(1000))
+    drive_id: Mapped[str] = mapped_column(String(200), default="")
+    item_id: Mapped[str] = mapped_column(String(200), default="")
+    classification: Mapped[str] = mapped_column(String(20), default="internal")
+    allowed_roles: Mapped[str] = mapped_column(String(200), default="employee")
+    allowed_departments: Mapped[str] = mapped_column(String(300), default="")
+    deactivate_missing: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_etag: Mapped[str] = mapped_column(String(200), default="")
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str] = mapped_column(String(20), default="never")  # never | ok | unchanged | error
+    last_detail: Mapped[str] = mapped_column(Text, default="")
+    created_by: Mapped[str] = mapped_column(String(200), default="")
 
 
 class KnowledgeChunk(Base):

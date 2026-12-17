@@ -61,6 +61,8 @@ def get_db() -> Iterator[Session]:
 # existing ones, so add missing columns here (safe to run on every start, SQLite or Postgres).
 _ADDED_COLUMNS = {
     "knowledge_chunks": {"embedding": "TEXT", "embedding_model": "VARCHAR(80) DEFAULT ''"},
+    "knowledge_sources": {"sync_source_id": "INTEGER", "remote_id": "VARCHAR(200) DEFAULT ''",
+                          "remote_etag": "VARCHAR(200) DEFAULT ''"},
 }
 
 

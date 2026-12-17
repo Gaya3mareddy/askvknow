@@ -45,7 +45,11 @@ class Answer:
     dataset: str = ""  # "SYNTHETIC TEST DATA - ..." while the demo dataset is loaded
 
     def to_dict(self) -> dict:
-        return scrub_payload(self.__dict__.copy())
+        from . import cards
+        d = self.__dict__.copy()
+        d["card"] = cards.build(self.intent, self.data, citations=self.citations, escalation=self.escalation,
+                                blocked=self.blocked)
+        return scrub_payload(d)
 
 
 # ----------------------------------------------------------------------------- intents

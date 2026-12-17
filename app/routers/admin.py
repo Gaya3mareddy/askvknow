@@ -17,13 +17,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import audit, graph, hr_import, knowledge
+from .. import audit, graph, hr_import, knowledge, sharepoint_sync
 from ..hr_service import dataset_label as hr_dataset_label
 from ..auth import Principal, key_provider, require_role
 from ..config import get_settings
 from ..db import get_db
 from ..models import (AccessPolicy, AuditLog, Contact, Employee, Escalation, KnowledgeSource, Location,
-                      OnboardingTask, RestrictedTopic)
+                      OnboardingTask, RestrictedTopic, SyncSource)
 from ..rbac import RESOURCES, SCOPE_RANK
 
 router = APIRouter(prefix="/admin/api", tags=["admin"])
@@ -518,6 +518,140 @@ async def hr_import_upload(kind: str, file: UploadFile = File(...), dry_run: boo
                  detail={k: out[k] for k in ("dry_run", "rows", "valid", "saved", "created", "updated", "deactivated")}
                  | {"file": file.filename, "errors": len(out["errors"])})
     return out
+
+
+# ------------------------------------------------------------------ usage statistics (dashboard)
+@router.get("/stats")
+def stats(days: int = 30, p: Principal = Depends(hr_or_admin), db: Session = Depends(get_db)):
+    """Usage for the dashboard: questions per day, topics, top questions, unanswered questions, tickets."""
+    import json as _json
+    from collections import Counter
+    from datetime import timedelta
+
+    from ..models import utcnow
+    days = max(1, min(days, 90))
+    now = utcnow()
+    since = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = db.scalars(select(AuditLog).where(AuditLog.action == "askvknow.ask", AuditLog.ts >= since)
+                      .order_by(AuditLog.ts).limit(50000)).all()
+
+    def day(ts):
+        return (ts if ts.tzinfo else ts.replace(tzinfo=now.tzinfo)).date().isoformat()
+
+    per_day = Counter(day(r.ts) for r in rows)
+    series = [{"date": (since + timedelta(days=i)).date().isoformat(),
+               "count": per_day.get((since + timedelta(days=i)).date().isoformat(), 0)} for i in range(days)]
+    topics, questions = Counter(), Counter()
+    for r in rows:
+        try:
+            det = _json.loads(r.detail or "{}")
+        except ValueError:
+            det = {}
+        topics[det.get("intent") or (r.resource if ":" not in (r.resource or "") else "") or "other"] += 1
+        q = (det.get("question") or "").strip()
+        if q:
+            questions[re.sub(r"\s+", " ", q.lower().rstrip("?!. "))[:140]] += 1
+    esc_rows = db.scalars(select(Escalation).where(Escalation.created_at >= since)
+                          .order_by(Escalation.created_at.desc())).all()
+    today = now.date().isoformat()
+    return {
+        "days": days,
+        "totals": {
+            "questions": len(rows), "today": per_day.get(today, 0),
+            "people": len({r.actor_oid for r in rows if r.actor_oid}),
+            "blocked": sum(1 for r in rows if r.decision in ("deny", "block")),
+            "tickets": len(esc_rows), "open_tickets": sum(1 for e in esc_rows if e.status == "Open"),
+            "documents": len(db.scalars(select(KnowledgeSource.id).where(KnowledgeSource.enabled.is_(True))).all()),
+            "employees": len(db.scalars(select(Employee.id).where(Employee.is_active.is_(True))).all()),
+        },
+        "per_day": series,
+        "topics": [{"topic": k, "count": v} for k, v in topics.most_common(10)],
+        "top_questions": [{"question": k, "count": v} for k, v in questions.most_common(10)],
+        "unanswered": [{"ticket": e.ticket, "queue": e.queue, "question": e.question, "status": e.status,
+                        "created_at": e.created_at.isoformat() if e.created_at else None} for e in esc_rows[:10]],
+        "dataset": hr_dataset_label(db),
+    }
+
+
+# ------------------------------------------------------------------ SharePoint sync (scheduled)
+class SyncIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    kind: str = Field(..., pattern="^(documents|employees|leave_balances|holidays)$")
+    share_url: str = Field(..., max_length=1000, pattern=r"^https://[^/]+\.sharepoint\.com/")
+    classification: str = Field("internal", pattern="^(public|internal|confidential|restricted)$")
+    allowed_roles: str = Field("employee", max_length=200)
+    allowed_departments: str = Field("", max_length=300)
+    deactivate_missing: bool = False
+    enabled: bool = True
+
+
+def _sync_out(db: Session, s: SyncSource) -> dict:
+    docs = db.scalars(select(KnowledgeSource).where(KnowledgeSource.sync_source_id == s.id)).all() \
+        if s.kind == "documents" else []
+    return {"id": s.id, "name": s.name, "kind": s.kind, "share_url": s.share_url, "classification": s.classification,
+            "allowed_roles": s.allowed_roles, "allowed_departments": s.allowed_departments,
+            "deactivate_missing": s.deactivate_missing, "enabled": s.enabled, "last_status": s.last_status,
+            "last_detail": s.last_detail, "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
+            "documents": len([d for d in docs if d.enabled])}
+
+
+@router.get("/sync")
+def list_sync(p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    s = get_settings()
+    return {"configured": sharepoint_sync.configured(), "schedule_token_set": bool(s.sync_token),
+            "sources": [_sync_out(db, x) for x in db.scalars(select(SyncSource).order_by(SyncSource.id))]}
+
+
+@router.post("/sync")
+def add_sync(body: SyncIn, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    if body.kind == "documents":
+        body.allowed_roles = _roles_ok(body.allowed_roles)
+    src = SyncSource(**body.model_dump(), created_by=p.email)
+    db.add(src)
+    db.commit()
+    _log(db, p, "sync.add", f"sync:{src.id}", {"name": src.name, "kind": src.kind, "url": src.share_url})
+    return _sync_out(db, src)
+
+
+@router.put("/sync/{sync_id}")
+def update_sync(sync_id: int, body: SyncIn, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    src = db.get(SyncSource, sync_id) or _404()
+    if body.kind != src.kind:
+        raise HTTPException(422, "The type of a sync can't be changed; add a new one instead")
+    if body.kind == "documents":
+        body.allowed_roles = _roles_ok(body.allowed_roles)
+    if body.share_url != src.share_url:
+        src.drive_id = src.item_id = src.last_etag = ""
+    for k, v in body.model_dump().items():
+        setattr(src, k, v)
+    db.commit()
+    _log(db, p, "sync.update", f"sync:{src.id}", body.model_dump())
+    return _sync_out(db, src)
+
+
+@router.delete("/sync/{sync_id}")
+def delete_sync(sync_id: int, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    """Stops syncing. Documents it created are switched off (not deleted) so they can be reviewed."""
+    src = db.get(SyncSource, sync_id) or _404()
+    for d in db.scalars(select(KnowledgeSource).where(KnowledgeSource.sync_source_id == src.id)):
+        d.enabled, d.sync_source_id = False, None
+    db.delete(src)
+    db.commit()
+    _log(db, p, "sync.delete", f"sync:{sync_id}", {"name": src.name})
+    return {"deleted": sync_id}
+
+
+@router.post("/sync/{sync_id}/run")
+def run_sync(sync_id: int, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    src = db.get(SyncSource, sync_id) or _404()
+    out = sharepoint_sync.run_one(db, src, force=True)
+    if out["status"] == "ok" and src.kind == "documents":
+        knowledge.reindex(db)
+    return out
+
+
+def _404():
+    raise HTTPException(404, "Not found")
 
 
 # ------------------------------------------------------------------ diagnostics (proves real integration)

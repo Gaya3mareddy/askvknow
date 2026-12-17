@@ -82,6 +82,20 @@ app.include_router(admin.router)
 app.include_router(teams.router)
 
 
+@app.post("/api/v1/jobs/sync", include_in_schema=False)
+def scheduled_sync(request: Request):
+    """Called by cron-job.org once a night with header X-Sync-Token. Starts the SharePoint sync in the background."""
+    import hmac
+    from . import sharepoint_sync
+    want = get_settings().sync_token
+    got = request.headers.get("x-sync-token", "")
+    if not want or not hmac.compare_digest(want.encode(), got.encode()):
+        return JSONResponse({"detail": "Forbidden"}, status_code=403)
+    started = sharepoint_sync.run_in_background()
+    return JSONResponse({"started": started, "detail": "Sync started" if started else "A sync is already running"},
+                        status_code=202)
+
+
 @app.get("/healthz", include_in_schema=False)
 def healthz():
     return {"status": "ok"}

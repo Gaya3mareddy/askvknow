@@ -6,42 +6,81 @@
 <title>AskVKnow · Admin</title>
 <script src="/admin/config.js"></script>
 <style>
-  :root{--ink:#1b1f24;--muted:#5b6470;--line:#e3e6ea;--bg:#f6f7f9;--card:#fff;--brand:#3b4bd8;--brand-ink:#fff;
-        --ok:#16794c;--warn:#a15c00;--bad:#b42318;--chip:#eef0fb}
+  :root{--ink:#16181d;--muted:#5d6573;--line:#e4e7ec;--bg:#f4f5f8;--card:#fff;--brand:#3b4bd8;--brand-2:#2a36a8;
+        --brand-soft:#eef0fd;--brand-ink:#fff;--ok:#12784a;--warn:#9a5b00;--bad:#b42318;--chip:#eef0fb;
+        --side:#151a33;--side-ink:#c9cee6;--side-on:#ffffff;--series-1:#257de0;--radius:12px;
+        --shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.06)}
   *{box-sizing:border-box}
   body{margin:0;font:14px/1.5 "Segoe UI",system-ui,-apple-system,sans-serif;color:var(--ink);background:var(--bg)}
-  header{display:flex;align-items:center;gap:16px;padding:14px 28px;background:var(--card);border-bottom:1px solid var(--line)}
-  header h1{font-size:16px;margin:0;font-weight:600}
-  header .who{margin-left:auto;color:var(--muted);font-size:13px}
-  .logo{width:28px;height:28px;border-radius:8px;background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:700}
-  nav{display:flex;gap:2px;padding:0 28px;background:var(--card);border-bottom:1px solid var(--line);overflow-x:auto}
-  nav button{border:0;background:none;padding:12px 14px;font:inherit;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap}
-  nav button.on{color:var(--ink);border-color:var(--brand);font-weight:600}
-  main{max-width:1200px;margin:24px auto;padding:0 28px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:18px}
+  a{color:var(--brand)}
+  /* layout */
+  #app{display:none;min-height:100vh}
+  #app.on{display:grid;grid-template-columns:240px 1fr}
+  aside{background:var(--side);color:var(--side-ink);padding:18px 12px;position:sticky;top:0;height:100vh;overflow-y:auto;align-self:start}
+  #app.on{background:linear-gradient(to right,var(--side) 240px,var(--bg) 240px)}
+  .brand{display:flex;align-items:center;gap:10px;padding:4px 10px 18px;color:#fff;font-weight:600;font-size:15px}
+  .brand small{display:block;font-weight:400;color:var(--side-ink);font-size:11px}
+  .logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#5b6cff,#3b4bd8);color:#fff;display:grid;place-items:center;font-weight:700;flex:none}
+  .navgroup{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#8389a8;padding:14px 10px 6px}
+  #tabs button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:none;color:var(--side-ink);padding:8px 10px;border-radius:8px;font:inherit;cursor:pointer;text-align:left}
+  #tabs button:hover{background:rgba(255,255,255,.06);color:#fff}
+  #tabs button.on{background:rgba(91,108,255,.22);color:var(--side-on);font-weight:600}
+  #tabs .ic{width:18px;text-align:center;opacity:.9}
+  .content{min-width:0}
+  header{display:flex;align-items:center;gap:14px;padding:14px 32px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+  header h1{font-size:18px;margin:0;font-weight:600}
+  header .who{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px}
+  .avatar{width:30px;height:30px;border-radius:50%;background:var(--brand-soft);color:var(--brand);display:grid;place-items:center;font-weight:700;font-size:12px}
+  main{max-width:1240px;margin:24px auto;padding:0 32px}
+  .banner{background:#fff7e6;border:1px solid #f5d08a;color:#6b4300;border-radius:10px;padding:10px 14px;margin-bottom:18px;font-size:13px}
+  /* cards */
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px 22px;margin-bottom:18px;box-shadow:var(--shadow)}
   .card h2{font-size:15px;margin:0 0 4px} .card p.sub{margin:0 0 14px;color:var(--muted);font-size:13px}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:18px}
+  .grid2>.card{margin-bottom:0}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:18px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:16px 18px;box-shadow:var(--shadow)}
+  .kpi .l{color:var(--muted);font-size:12px} .kpi .v{font-size:28px;font-weight:650;line-height:1.2;margin-top:4px}
+  .kpi .s{color:var(--muted);font-size:12px}
+  /* tables & forms */
   table{width:100%;border-collapse:collapse;font-size:13px}
-  th{text-align:left;color:var(--muted);font-weight:600;border-bottom:1px solid var(--line);padding:8px 6px}
-  td{border-bottom:1px solid var(--line);padding:8px 6px;vertical-align:top}
-  input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:6px;width:100%;background:#fff}
+  th{text-align:left;color:var(--muted);font-weight:600;border-bottom:1px solid var(--line);padding:9px 8px;font-size:12px}
+  td{border-bottom:1px solid var(--line);padding:9px 8px;vertical-align:top}
+  tbody tr:hover td{background:#fafbfc}
+  input,select,textarea{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;width:100%;background:#fff}
+  input:focus,select:focus,textarea:focus{outline:2px solid var(--brand-soft);border-color:var(--brand)}
   textarea{min-height:70px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
-  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-bottom:10px}
-  label{font-size:12px;color:var(--muted);display:block;margin-bottom:3px}
-  .btn{background:var(--brand);color:var(--brand-ink);border:0;border-radius:6px;padding:8px 14px;font:inherit;cursor:pointer}
-  .btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line)}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:12px}
+  label{font-size:12px;color:var(--muted);display:block;margin-bottom:4px}
+  .btn{background:var(--brand);color:var(--brand-ink);border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer}
+  .btn:hover{background:var(--brand-2)} .btn:disabled{opacity:.55;cursor:default}
+  .btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line);font-weight:500} .btn.ghost:hover{background:#f6f7f9}
   .btn.sm{padding:4px 10px;font-size:12px}
-  .chip{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--chip);font-size:12px}
-  .allow,.ok{color:var(--ok)} .deny,.block,.bad{color:var(--bad)} .warn{color:var(--warn)}
+  .chip{display:inline-block;padding:1px 9px;border-radius:99px;background:var(--chip);font-size:12px;color:#2f3a8f}
+  .chip.ok{background:#e6f4ec;color:var(--ok)} .chip.bad{background:#fde8e6;color:var(--bad)} .chip.warn{background:#fff3df;color:var(--warn)}
+  .allow,.ok{color:var(--ok)} .deny,.block,.bad,.error{color:var(--bad)} .warn{color:var(--warn)}
   .kv{display:grid;grid-template-columns:240px 1fr;gap:6px 14px;font-size:13px} .kv div:nth-child(odd){color:var(--muted)}
   .muted{color:var(--muted)} .mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}
-  #signin{max-width:520px;margin:80px auto;text-align:center}
-  #toast{position:fixed;bottom:20px;right:20px;background:var(--ink);color:#fff;padding:10px 14px;border-radius:8px;display:none}
+  /* charts */
+  .viz{position:relative}
+  .viz svg{display:block;width:100%;height:auto;overflow:visible}
+  .viz .tip{position:absolute;pointer-events:none;background:var(--ink);color:#fff;font-size:12px;padding:5px 8px;border-radius:6px;white-space:nowrap;display:none;transform:translate(-50%,-110%)}
+  .hbar{display:grid;grid-template-columns:minmax(110px,32%) 1fr 44px;align-items:center;gap:10px;font-size:13px;padding:4px 0}
+  .hbar .track{height:10px;background:#f0f2f5;border-radius:4px;overflow:hidden}
+  .hbar .fill{height:100%;background:var(--series-1);border-radius:0 4px 4px 0}
+  .hbar .n{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+  details.tbl summary{cursor:pointer;color:var(--muted);font-size:12px;margin-top:10px}
+  /* sign-in */
+  #signin{max-width:460px;margin:12vh auto;text-align:center;padding:36px}
+  #signin .logo{width:48px;height:48px;font-size:20px;margin:0 auto 14px}
+  #toast{position:fixed;bottom:20px;right:20px;background:var(--ink);color:#fff;padding:10px 14px;border-radius:8px;display:none;z-index:20}
+  @media (max-width:860px){#app.on{grid-template-columns:1fr} aside{position:static;height:auto} main,header{padding-left:16px;padding-right:16px}}
 </style>
 </head>
 <body>
 <div id="signin" class="card">
-  <div class="logo" style="margin:0 auto 12px">B</div>
-  <h2>AskVKnow admin</h2>
+  <div class="logo">A</div>
+  <h2>AskVKnow admin portal</h2>
   <p class="sub">Sign in with your work account. You need the <b>AskVKnow.Admin</b> or <b>AskVKnow.HR</b> app role.</p>
   <button class="btn" id="loginBtn">Sign in with Microsoft</button>
   <div id="devbox" style="display:none;margin-top:18px;text-align:left">
@@ -51,11 +90,14 @@
   <p id="signinErr" class="bad"></p>
 </div>
 
-<div id="app" style="display:none">
-  <header><div class="logo">B</div><h1>AskVKnow · Admin</h1><div class="who" id="who"></div>
-    <button class="btn ghost sm" id="logoutBtn">Sign out</button></header>
-  <nav id="tabs"></nav>
-  <main id="view"></main>
+<div id="app">
+  <aside><div class="brand"><div class="logo">A</div><div>AskVKnow<small>Admin portal</small></div></div><nav id="tabs"></nav></aside>
+  <div class="content">
+    <header><h1 id="pageTitle">Dashboard</h1>
+      <div class="who"><span id="who"></span><div class="avatar" id="avatar"></div>
+      <button class="btn ghost sm" id="logoutBtn">Sign out</button></div></header>
+    <main><div id="dsBanner"></div><div id="view"></div></main>
+  </div>
 </div>
 <div id="toast"></div>
 
@@ -100,22 +142,141 @@ async function start() {
 async function boot() {
   try { me = await api("/admin/api/me"); }
   catch (e) { $("#signinErr").textContent = "Access denied: you need the AskVKnow.Admin or AskVKnow.HR app role. " + e.message; return; }
-  $("#signin").style.display = "none"; $("#app").style.display = "block";
+  $("#signin").style.display = "none"; $("#app").classList.add("on");
   $("#who").textContent = `${me.email} · ${me.roles.join(", ")}`;
+  $("#avatar").textContent = (me.name || me.email || "?").split(/[ .@]/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join("");
   $("#logoutBtn").onclick = () => pca ? pca.logoutRedirect() : location.reload();
   const isAdmin = me.roles.includes("admin");
-  const tabs = isAdmin ? ["Overview","Knowledge","HR data import","Access policies","Restricted topics","Onboarding & contacts","Employees","Escalations","Audit log"]
-                       : ["Escalations","Audit log"];
-  $("#tabs").innerHTML = tabs.map(t => `<button data-t="${t}">${t}</button>`).join("");
-  $("#tabs").onclick = e => e.target.dataset.t && show(e.target.dataset.t);
-  show(tabs[0]);
+  const groups = isAdmin ? [
+      ["Insights", ["Dashboard", "Diagnostics"]],
+      ["Content", ["Knowledge", "SharePoint sync", "HR data import"]],
+      ["People", ["Employees", "Onboarding & contacts", "Escalations"]],
+      ["Security", ["Access policies", "Restricted topics", "Audit log"]]]
+    : [["Insights", ["Dashboard"]], ["People", ["Escalations"]], ["Security", ["Audit log"]]];
+  const icons = { "Dashboard": "▦", "Diagnostics": "✓", "Knowledge": "▤", "SharePoint sync": "⟳", "HR data import": "⇪",
+    "Employees": "☺", "Onboarding & contacts": "☏", "Escalations": "⚑", "Access policies": "⚿", "Restricted topics": "⊘", "Audit log": "≣" };
+  $("#tabs").innerHTML = groups.map(([g, items]) => `<div class="navgroup">${g}</div>` +
+    items.map(t => `<button data-t="${t}"><span class="ic">${icons[t] || "•"}</span>${t}</button>`).join("")).join("");
+  $("#tabs").onclick = e => { const b = e.target.closest("button"); if (b) show(b.dataset.t); };
+  show("Dashboard");
 }
 
 function show(tab) {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
-  ({ "Overview": overview, "Knowledge": kb, "Access policies": policies, "Restricted topics": topics,
-     "Onboarding & contacts": onboarding, "HR data import": hrimport, "Employees": employees, "Escalations": escalations, "Audit log": auditlog })[tab]()
+  $("#pageTitle").textContent = tab;
+  $("#view").innerHTML = `<div class="card muted">Loading…</div>`;
+  ({ "Dashboard": dashboard, "Diagnostics": overview, "Knowledge": kb, "SharePoint sync": sync, "Access policies": policies,
+     "Restricted topics": topics, "Onboarding & contacts": onboarding, "HR data import": hrimport, "Employees": employees,
+     "Escalations": escalations, "Audit log": auditlog })[tab]()
     .catch(e => $("#view").innerHTML = `<div class="card bad">${esc(e.message)}</div>`);
+}
+
+const TOPIC_NAMES = { leave_balance: "Leave balance", manager: "Manager", team: "Team", holidays: "Holidays", policy: "Policies",
+  wfh: "Work from home", laptop: "Laptop", profile: "Profile", benefits: "Benefits", it_support: "IT support", escalated: "Escalated",
+  onboarding: "Onboarding", training: "Training", attendance: "Attendance", contacts: "Contacts", probation: "Probation",
+  greeting: "Greeting", denied: "Denied", blocked: "Blocked", restricted: "Restricted topic", direct_reports: "Direct reports",
+  leave_eligibility: "Leave eligibility", directory_lookup: "Colleague lookup", other: "Other" };
+const topicName = k => TOPIC_NAMES[k] || k.replace(/_/g, " ");
+
+function columnChart(el, points) {
+  const W = 760, H = 190, L = 34, B = 26, T = 10, max = Math.max(1, ...points.map(p => p.count));
+  const step = Math.pow(10, Math.floor(Math.log10(max))), nice = Math.ceil(max / step) * step;
+  const bw = (W - L) / points.length, barW = Math.max(3, Math.min(26, bw - 2));
+  const y = v => T + (H - T - B) * (1 - v / nice);
+  const ticks = [0, nice / 2, nice].map(v => `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#eceef2"/>
+    <text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="#5d6573">${Math.round(v)}</text>`).join("");
+  const every = Math.ceil(points.length / 8);
+  const bars = points.map((p, i) => {
+    const x = L + i * bw + (bw - barW) / 2, h = Math.max(0, y(0) - y(p.count)), r = Math.min(4, barW / 2, h);
+    const d = h > 0 ? `M${x},${y(0)} V${y(p.count) + r} Q${x},${y(p.count)} ${x + r},${y(p.count)} H${x + barW - r} Q${x + barW},${y(p.count)} ${x + barW},${y(p.count) + r} V${y(0)} Z` : "";
+    const lab = (i % every === 0 && points.length - 1 - i >= every / 2) || i === points.length - 1 ? `<text x="${x + barW / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="#5d6573">${p.date.slice(5)}</text>` : "";
+    return `<path d="${d}" fill="var(--series-1)"/><rect x="${L + i * bw}" y="${T}" width="${bw}" height="${H - T - B}" fill="transparent" data-i="${i}"/>${lab}`;
+  }).join("");
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Questions per day">${ticks}<line x1="${L}" x2="${W}" y1="${y(0)}" y2="${y(0)}" stroke="#c9ced6"/>${bars}</svg><div class="tip"></div>`;
+  const tip = el.querySelector(".tip"), svg = el.querySelector("svg");
+  svg.addEventListener("mousemove", e => { const i = e.target.dataset?.i; if (i === undefined) { tip.style.display = "none"; return; }
+    const p = points[i], r = el.getBoundingClientRect(); tip.textContent = `${p.date}: ${p.count} question${p.count === 1 ? "" : "s"}`;
+    tip.style.left = (e.clientX - r.left) + "px"; tip.style.top = (e.clientY - r.top) + "px"; tip.style.display = "block"; });
+  svg.addEventListener("mouseleave", () => tip.style.display = "none");
+}
+const hbars = (items, label, value) => { const max = Math.max(1, ...items.map(value));
+  return items.map(it => `<div class="hbar" title="${esc(label(it))}: ${value(it)}"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(label(it))}</div>
+    <div class="track"><div class="fill" style="width:${(value(it) / max * 100).toFixed(1)}%"></div></div><div class="n">${value(it)}</div></div>`).join("")
+    || '<p class="muted">No data yet.</p>'; };
+
+async function dashboard() {
+  const st = await api("/admin/api/stats?days=" + (window._days || 30));
+  const t = st.totals;
+  $("#dsBanner").innerHTML = st.dataset ? `<div class="banner">⚠ Demo mode: answers use synthetic test data. Import real employees in <b>HR data import</b> to switch it off.</div>` : "";
+  $("#view").innerHTML = `
+  <div class="row" style="grid-template-columns:auto 1fr;align-items:end"><div><label>Period</label><select id="d_days">
+    ${[7, 30, 90].map(d => `<option value="${d}" ${d === st.days ? "selected" : ""}>Last ${d} days</option>`).join("")}</select></div></div>
+  <div class="kpis">
+    <div class="kpi"><div class="l">Questions</div><div class="v">${t.questions}</div><div class="s">${t.today} today</div></div>
+    <div class="kpi"><div class="l">People using it</div><div class="v">${t.people}</div><div class="s">of ${t.employees} active employees</div></div>
+    <div class="kpi"><div class="l">Sent to HR / IT</div><div class="v">${t.tickets}</div><div class="s">${t.open_tickets} still open</div></div>
+    <div class="kpi"><div class="l">Blocked by policy</div><div class="v">${t.blocked}</div><div class="s">access the user didn't have</div></div>
+    <div class="kpi"><div class="l">Documents</div><div class="v">${t.documents}</div><div class="s">approved &amp; enabled</div></div>
+  </div>
+  <div class="card"><h2>Questions per day</h2><p class="sub">All channels (Copilot, Teams bot, API)</p><div class="viz" id="c_day"></div>
+    <details class="tbl"><summary>Show as table</summary><table><thead><tr><th>Date</th><th>Questions</th></tr></thead><tbody>
+    ${st.per_day.filter(p => p.count).map(p => `<tr><td>${p.date}</td><td>${p.count}</td></tr>`).join("") || '<tr><td colspan="2" class="muted">No questions yet</td></tr>'}</tbody></table></details></div>
+  <div class="grid2">
+    <div class="card"><h2>What people ask about</h2><p class="sub">Top topics</p>${hbars(st.topics, x => topicName(x.topic), x => x.count)}</div>
+    <div class="card"><h2>Most asked questions</h2><p class="sub">Personal details are masked</p>${hbars(st.top_questions, x => x.question, x => x.count)}</div>
+  </div>
+  <div class="card" style="margin-top:18px"><h2>Questions AskVKnow couldn't answer</h2><p class="sub">These became HR/IT tickets. Upload a document that answers them to reduce tickets.</p>
+    <table><thead><tr><th>Ticket</th><th>Team</th><th>Question</th><th>Status</th><th>Raised</th></tr></thead><tbody>
+    ${st.unanswered.map(e => `<tr><td class="mono">${esc(e.ticket)}</td><td>${esc(e.queue)}</td><td>${esc(e.question)}</td>
+      <td><span class="chip ${e.status === "Open" ? "warn" : "ok"}">${esc(e.status)}</span></td><td class="muted">${esc((e.created_at || "").slice(0, 10))}</td></tr>`).join("")
+      || '<tr><td colspan="5" class="muted">Nothing unanswered in this period</td></tr>'}</tbody></table></div>`;
+  columnChart($("#c_day"), st.per_day);
+  $("#d_days").onchange = e => { window._days = +e.target.value; dashboard(); };
+}
+
+const KIND_NAMES = { documents: "Document folder", employees: "Employees file", leave_balances: "Leave balances file", holidays: "Holidays file" };
+async function sync() {
+  const d = await api("/admin/api/sync");
+  const statusChip = s => `<span class="chip ${({ ok: "ok", unchanged: "ok", error: "bad" })[s] || ""}">${esc(s)}</span>`;
+  $("#view").innerHTML = `
+  ${d.configured ? "" : `<div class="banner">SharePoint sync needs <b>ENTRA_API_CLIENT_SECRET</b> on Render and the Microsoft Graph application permission <b>Sites.Read.All</b> (admin consent). See DEPLOY.md section 9B.</div>`}
+  ${d.schedule_token_set ? "" : `<div class="banner">Nightly schedule not set up yet: add <b>SYNC_TOKEN</b> on Render and a cron-job.org job (DEPLOY.md 9B). "Sync now" works without it.</div>`}
+  <div class="card"><h2>Connect SharePoint</h2><p class="sub">A <b>document folder</b> keeps every PDF/Word/text file in it up to date in AskVKnow (new files added, changed files re-read, deleted files switched off). An <b>HR file</b> is one Excel/CSV that HR maintains; it is re-imported whenever it changes, with the same checks as a manual import.</p>
+    <div class="row"><div><label>Name</label><input id="s_name" placeholder="HR policies"></div>
+      <div><label>Type</label><select id="s_kind">${Object.entries(KIND_NAMES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div></div>
+    <div class="row"><div style="grid-column:1/-1"><label>SharePoint link (folder for documents, file for HR data)</label><input id="s_url" placeholder="https://yourtenant.sharepoint.com/sites/HR/Shared Documents/Policies"></div></div>
+    <div class="row" id="s_docopts"><div><label>Classification</label><select id="s_class"><option>public</option><option selected>internal</option><option>confidential</option><option>restricted</option></select></div>
+      <div><label>Allowed roles (csv)</label><input id="s_roles" value="employee"></div><div><label>Departments (csv, blank = all)</label><input id="s_depts"></div></div>
+    <div class="row" id="s_empopts" style="display:none"><div style="grid-column:1/-1"><label><input type="checkbox" id="s_deact" style="width:auto"> Deactivate employees who are not in the file</label></div></div>
+    <button class="btn" id="s_add">Add and sync now</button> <span id="s_prog" class="muted"></span></div>
+  <div class="card"><h2>Connected sources (${d.sources.length})</h2>
+    <table><thead><tr><th>Name</th><th>Type</th><th>Access</th><th>Last sync</th><th>Result</th><th>On</th><th></th></tr></thead><tbody>
+    ${d.sources.map(x => `<tr><td><b>${esc(x.name)}</b><div class="muted mono">${esc(x.share_url)}</div></td><td>${KIND_NAMES[x.kind]}${x.kind === "documents" ? `<div class="muted">${x.documents} documents</div>` : ""}</td>
+      <td>${x.kind === "documents" ? `<span class="chip">${esc(x.classification)}</span><div class="muted">${esc(x.allowed_roles)}</div>` : '<span class="muted">HR data</span>'}</td>
+      <td class="muted">${x.last_run_at ? esc(x.last_run_at.slice(0, 16).replace("T", " ")) + " UTC" : "never"}</td>
+      <td>${statusChip(x.last_status)}<div class="muted" style="max-width:320px">${esc(x.last_detail)}</div></td>
+      <td><input type="checkbox" data-son="${x.id}" ${x.enabled ? "checked" : ""}></td>
+      <td style="white-space:nowrap"><button class="btn ghost sm" data-srun="${x.id}">Sync now</button> <button class="btn ghost sm" data-sdel="${x.id}">Remove</button></td></tr>`).join("")
+      || '<tr><td colspan="7" class="muted">Nothing connected yet</td></tr>'}</tbody></table></div>`;
+  const byId = Object.fromEntries(d.sources.map(x => [x.id, x]));
+  $("#s_kind").onchange = () => { const k = $("#s_kind").value; $("#s_docopts").style.display = k === "documents" ? "" : "none"; $("#s_empopts").style.display = k === "employees" ? "" : "none"; };
+  $("#s_add").onclick = async () => {
+    const body = { name: $("#s_name").value.trim(), kind: $("#s_kind").value, share_url: $("#s_url").value.trim(), classification: $("#s_class").value,
+      allowed_roles: $("#s_roles").value, allowed_departments: $("#s_depts").value, deactivate_missing: $("#s_deact").checked };
+    if (!body.name || !body.share_url) return toast("Enter a name and a SharePoint link");
+    $("#s_add").disabled = true; $("#s_prog").textContent = "Connecting and syncing… this can take a minute";
+    try { const src = await api("/admin/api/sync", { method: "POST", body: JSON.stringify(body) });
+      const r = await api(`/admin/api/sync/${src.id}/run`, { method: "POST" }); toast(r.status === "error" ? "Added, but the sync failed - see Result" : "Synced"); }
+    catch (e) { toast("Failed: " + e.message); }
+    sync();
+  };
+  $("#view").onclick = async e => {
+    const run = e.target.dataset.srun, del = e.target.dataset.sdel;
+    if (run) { e.target.disabled = true; e.target.textContent = "Syncing…"; try { await api(`/admin/api/sync/${run}/run`, { method: "POST" }); } catch (x) { toast(x.message); } sync(); }
+    if (del && confirm("Stop syncing this source? Documents it added are switched off, not deleted.")) { await api(`/admin/api/sync/${del}`, { method: "DELETE" }); sync(); }
+  };
+  $("#view").onchange = async e => { const id = e.target.dataset.son; if (!id) return; const x = byId[id];
+    await api(`/admin/api/sync/${id}`, { method: "PUT", body: JSON.stringify({ ...x, enabled: e.target.checked }) }); toast("Saved"); };
 }
 
 async function overview() {

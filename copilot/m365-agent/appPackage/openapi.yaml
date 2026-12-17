@@ -37,6 +37,19 @@ paths:
                   blocked: { type: boolean }
                   conversation_id: { type: string }
                   dataset: { type: string, description: "SYNTHETIC TEST DATA ... while demo data is loaded" }
+                  card:
+                    type: object
+                    description: Exact figures for display (shown as a card)
+                    properties:
+                      title: { type: string }
+                      subtitle: { type: string }
+                      facts:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            title: { type: string }
+                            value: { type: string }
                   data:
                     type: object
                     description: Structured results. For policy questions, data.excerpts holds the full matching document sections.
