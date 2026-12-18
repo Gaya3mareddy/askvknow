@@ -36,9 +36,9 @@ TEMPLATES: dict[str, dict] = {
                     "join_date", "probation_end", "employment_type", "work_mode", "work_phone", "active"],
         "required": ["emp_code", "full_name", "email", "department", "office", "join_date"],
         "example": [["E1001", "Priya Sharma", "priya.sharma@yourcompany.com", "HR Manager", "Human Resources", "",
-                     "Hyderabad HQ", "2021-04-01", "", "Full-time", "Hybrid", "+91 40 1234 5678", "yes"],
+                     "Hyderabad - HITEC City (HQ)", "2021-04-01", "", "Full-time", "Hybrid", "+91 40 1234 5678", "yes"],
                     ["E1002", "Arjun Rao", "arjun.rao@yourcompany.com", "Software Engineer", "Engineering", "E1001",
-                     "Hyderabad HQ", "2026-11-03", "2027-05-02", "Full-time", "Hybrid", "", "yes"]],
+                     "Hyderabad - HITEC City (HQ)", "2026-11-03", "2027-05-02", "Full-time", "Hybrid", "", "yes"]],
     },
     "leave_balances": {
         "columns": ["emp_code", "leave_code", "year", "entitled", "used", "pending"],
@@ -48,7 +48,7 @@ TEMPLATES: dict[str, dict] = {
     "holidays": {
         "columns": ["date", "name", "office", "optional"],
         "required": ["date", "name"],
-        "example": [["2026-01-26", "Republic Day", "", "no"], ["2026-03-04", "Holi", "Hyderabad HQ", "yes"]],
+        "example": [["2026-01-26", "Republic Day", "", "no"], ["2026-03-04", "Holi", "Hyderabad - HITEC City (HQ)", "yes"]],
     },
 }
 KINDS = tuple(TEMPLATES)

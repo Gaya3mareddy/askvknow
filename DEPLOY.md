@@ -289,6 +289,31 @@ Use this when your users have Microsoft 365 Copilot licences and you want AskVKn
 
 ---
 
+## 9C. Branches, roles and self-service (v1.0.3)
+
+**Roles** come only from Entra app roles on the *AskVknow API* app registration (App roles) plus the HR record:
+
+| App role value | Who | Sees |
+|---|---|---|
+| (none) | every employee | own records, team directory, branch facts (address, hours, holidays) |
+| manager (automatic: has direct reports) | managers | their team's leave/attendance/onboarding, approvals |
+| `AskVKnow.HR` | HR | all employees' HR data, org figures, admin portal (HR pages) |
+| `AskVKnow.IT` | IT | laptops/assets for all branches |
+| `AskVKnow.BranchAdmin` | branch administrators | figures for the branches assigned in Admin > Branches (default: own branch) |
+| `AskVKnow.Admin` (or `AskVKnow.SuperAdmin`) | super administrators | everything |
+
+To add the new role: Entra admin center > App registrations > AskVknow API > App roles > Create app role
+(Display name "AskVKnow Branch Admin", value `AskVKnow.BranchAdmin`, allowed member types Users/Groups). Then assign people
+in Enterprise applications > AskVknow API > Users and groups.
+
+**Dataset v3** (6 branches, 300 people) is applied automatically on the next start; existing documents and settings stay.
+
+**Self-service:** "apply casual leave on Monday", "request WFH on Friday", "raise an IT ticket: ..." create a *draft*;
+only "confirm" (or Copilot's submitRequest confirmation) submits it. Managers: "show my pending approvals", "approve LR-XXXXXX".
+
+**Copilot package 1.0.3** adds the submitRequest and decideRequest actions and new instructions (always call askVKnow,
+stay on work topics). Rebuild and upload it like 1.0.1.
+
 ## 9A. Documents, smart search and real HR data (v1.0.1)
 
 **Documents.** Admin dashboard > Knowledge: upload PDF, Word (.docx), .txt or .md, up to 20 files at a time

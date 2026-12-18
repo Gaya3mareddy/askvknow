@@ -1,4 +1,5 @@
 ---
+effective: 2026-04-01
 title: Organisation Design 2027 (Leadership only)
 classification: restricted
 roles: admin,hr

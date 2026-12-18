@@ -74,6 +74,28 @@
           "body": "Send this question to the {{function.parameters.queue}} team?"
         }
       }
+    },
+    {
+      "name": "submitRequest",
+      "description": "Submit a draft leave/WFH request or IT ticket after the user explicitly confirms it. Use the request_ref from the askVKnow result's action.",
+      "capabilities": {
+        "confirmation": {
+          "type": "AdaptiveCard",
+          "title": "Submit this request?",
+          "body": "Submit request {{function.parameters.request_ref}}?"
+        }
+      }
+    },
+    {
+      "name": "decideRequest",
+      "description": "Approve or reject a pending request of the user's team member when the user (their manager or HR) asks to.",
+      "capabilities": {
+        "confirmation": {
+          "type": "AdaptiveCard",
+          "title": "Confirm decision",
+          "body": "{{function.parameters.decision}} request {{function.parameters.request_ref}}?"
+        }
+      }
     }
   ],
   "runtimes": [
@@ -89,7 +111,9 @@
       "run_for_functions": [
         "askVKnow",
         "searchPolicies",
-        "escalateToHumans"
+        "escalateToHumans",
+        "submitRequest",
+        "decideRequest"
       ]
     }
   ]

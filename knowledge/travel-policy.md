@@ -1,4 +1,5 @@
 ---
+effective: 2025-10-01
 title: Business Travel Policy
 classification: internal
 roles: employee

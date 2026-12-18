@@ -38,7 +38,7 @@ def directory_card(e: Employee | None) -> dict | None:
     if e is None:
         return None
     return {"name": e.full_name, "designation": e.designation, "department": e.department.name,
-            "email": e.email, "work_phone": e.work_phone, "office": e.location.name}
+            "email": e.email, "work_phone": e.work_phone, "office": e.location.name, "team": e.team or ""}
 
 
 def today() -> date:
@@ -60,7 +60,8 @@ def get_profile(db: Session, p: Principal, target: Employee) -> dict:
         card.update({"emp_code": target.emp_code, "join_date": target.join_date.isoformat(),
                      "employment_type": target.employment_type, "work_mode": target.work_mode,
                      "probation_end": target.probation_end.isoformat() if target.probation_end else None,
-                     "in_probation": bool(target.probation_end and target.probation_end >= today())})
+                     "in_probation": bool(target.probation_end and target.probation_end >= today()),
+                     "seat": target.seat or "Hot desk / remote"})
     except AccessDenied:
         pass
     return card
@@ -140,8 +141,7 @@ def get_attendance(db: Session, p: Principal, target: Employee, days: int = 30) 
 
 def get_wfh_eligibility(db: Session, p: Principal, target: Employee) -> dict:
     _check(db, p, "employee.profile", target)
-    rule = db.scalar(select(WfhRule).where(WfhRule.department_id == target.department_id)) \
-        or db.scalar(select(WfhRule).where(WfhRule.department_id.is_(None)))
+    rule = wfh_rule_for(db, target)
     tenure = (today() - target.join_date).days
     in_prob = bool(target.probation_end and target.probation_end >= today())
     reasons = []
@@ -154,6 +154,19 @@ def get_wfh_eligibility(db: Session, p: Principal, target: Employee) -> dict:
     return {"eligible": not reasons, "days_per_week": rule.days_per_week if not reasons else 0,
             "policy_days_per_week": rule.days_per_week, "work_mode": target.work_mode,
             "why_not": reasons, "notes": rule.notes}
+
+
+def wfh_rule_for(db: Session, target: Employee) -> WfhRule | None:
+    """Most specific rule wins: branch + department > branch > department > company default."""
+    rules = db.scalars(select(WfhRule)).all()
+    for match in (lambda r: r.location_id == target.location_id and r.department_id == target.department_id,
+                  lambda r: r.location_id == target.location_id and r.department_id is None,
+                  lambda r: r.location_id is None and r.department_id == target.department_id,
+                  lambda r: r.location_id is None and r.department_id is None):
+        found = [r for r in rules if match(r)]
+        if found:
+            return found[0]
+    return None
 
 
 # ------------------------------------------------------------------ IT assets
@@ -185,7 +198,8 @@ def get_office(db: Session, target: Employee) -> dict:
     loc = target.location
     return {"office": loc.name, "address": loc.address, "reception": loc.reception, "it_desk": loc.it_desk,
             "laptop_collection_point": loc.laptop_collection_point,
-            "laptop_collection_hours": loc.laptop_collection_hours}
+            "laptop_collection_hours": loc.laptop_collection_hours, "working_hours": loc.working_hours,
+            "city": loc.city, "state": loc.state, "facilities": loc.facilities}
 
 
 def get_contacts(db: Session, target: Employee, category: str | None = None) -> list[dict]:

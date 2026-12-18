@@ -163,7 +163,8 @@ def _embed_chunks(chunks: list[KnowledgeChunk]) -> int:
 
 def ingest(db: Session, *, title: str, text: str, classification: str = "internal", allowed_roles: str = "employee",
            allowed_departments: str = "", source_type: str = "upload", uri: str = "", owner: str = "HR",
-           source: KnowledgeSource | None = None, embed: bool = True) -> KnowledgeSource:
+           source: KnowledgeSource | None = None, embed: bool = True, applies_to_branches: str = "",
+           applies_to_employment: str = "", effective_date=None) -> KnowledgeSource:
     if classification not in CLASSIFICATIONS:
         raise ValueError("invalid classification")
     clean, flags = sanitise_document(text)
@@ -171,7 +172,9 @@ def ingest(db: Session, *, title: str, text: str, classification: str = "interna
         raise ValueError("No readable text found in this file (scanned PDFs need OCR first)")
     if source is None:
         source = KnowledgeSource(title=title, source_type=source_type, uri=uri, classification=classification,
-                                 allowed_roles=allowed_roles, allowed_departments=allowed_departments, owner=owner)
+                                 allowed_roles=allowed_roles, allowed_departments=allowed_departments, owner=owner,
+                                 applies_to_branches=applies_to_branches, applies_to_employment=applies_to_employment,
+                                 effective_date=effective_date)
         db.add(source)
     else:
         source.version += 1
@@ -256,8 +259,37 @@ class Hit:
         return keyword_ok or (self.similarity > 0 and self.similarity >= s.rag_min_similarity)
 
 
+def applies_to(source: KnowledgeSource, principal: Principal, query: str = "") -> bool:
+    """Personalised policies: a document marked for certain branches / employment types is used for people in
+    them (or when the question names that branch). Not a security control - permissions are can_read()."""
+    emp = principal.employee
+    if emp is None:
+        return True
+    branches_csv = {x.upper() for x in _csv(source.applies_to_branches or "")}
+    if branches_csv:
+        mine = (emp.location.code or "").upper() if emp.location else ""
+        if mine not in branches_csv:
+            from .models import Location
+            named = [loc for loc in db_locations(principal) if loc.code.upper() in branches_csv
+                     and any(t and re.search(rf"\b{re.escape(t)}\b", query, re.I)
+                             for t in [loc.short_name, loc.city, *(loc.aliases or "").split(",")])]
+            if not named:
+                return False
+    types = _csv(source.applies_to_employment or "")
+    if types and (emp.employment_type or "").lower() not in types:
+        return False
+    return True
+
+
+def db_locations(principal: Principal):
+    from sqlalchemy.orm import object_session
+    from .models import Location
+    sess = object_session(principal.employee)
+    return sess.scalars(select(Location)).all() if sess else []
+
+
 def search(db: Session, principal: Principal, query: str, k: int = 3) -> list[Hit]:
-    allowed = permitted_sources(db, principal)
+    allowed = [s for s in permitted_sources(db, principal) if applies_to(s, principal, query)]
     if not allowed:
         return []
     by_id = {s.id: s for s in allowed}
@@ -316,7 +348,9 @@ def citation(h: Hit, n: int) -> dict:
     s = h.source
     return {"id": n, "title": s.title, "section": h.chunk.section, "uri": s.uri or f"kb://source/{s.id}",
             "classification": s.classification, "version": s.version,
-            "updated": s.updated_at.date().isoformat() if s.updated_at else None}
+            "updated": s.updated_at.date().isoformat() if s.updated_at else None,
+            "effective": s.effective_date.isoformat() if s.effective_date else None,
+            "applies_to": s.applies_to_branches or "all branches"}
 
 
 # --------------------------------------------------------------------------- file reading

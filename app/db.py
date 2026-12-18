@@ -62,7 +62,17 @@ def get_db() -> Iterator[Session]:
 _ADDED_COLUMNS = {
     "knowledge_chunks": {"embedding": "TEXT", "embedding_model": "VARCHAR(80) DEFAULT ''"},
     "knowledge_sources": {"sync_source_id": "INTEGER", "remote_id": "VARCHAR(200) DEFAULT ''",
-                          "remote_etag": "VARCHAR(200) DEFAULT ''"},
+                          "remote_etag": "VARCHAR(200) DEFAULT ''", "applies_to_branches": "VARCHAR(300) DEFAULT ''",
+                          "applies_to_employment": "VARCHAR(200) DEFAULT ''", "effective_date": "DATE"},
+    "locations": {"code": "VARCHAR(20) DEFAULT ''", "short_name": "VARCHAR(60) DEFAULT ''",
+                  "aliases": "VARCHAR(300) DEFAULT ''", "city": "VARCHAR(80) DEFAULT ''",
+                  "state": "VARCHAR(80) DEFAULT ''", "country": "VARCHAR(80) DEFAULT 'India'",
+                  "branch_head_id": "INTEGER", "seating_capacity": "INTEGER DEFAULT 0",
+                  "working_hours": "VARCHAR(200) DEFAULT ''", "facilities": "TEXT DEFAULT ''",
+                  "spare_laptops": "INTEGER DEFAULT 0", "phone": "VARCHAR(40) DEFAULT ''",
+                  "is_hq": "BOOLEAN DEFAULT FALSE"},
+    "employees": {"team": "VARCHAR(120) DEFAULT ''", "seat": "VARCHAR(30) DEFAULT ''"},
+    "wfh_rules": {"location_id": "INTEGER"},
 }
 
 

@@ -194,3 +194,38 @@ def employee_laptop(emp_code: str, p: Principal = Depends(rate_limited), db: Ses
     """For IT (AskVKnow.IT role): an employee's current laptop. Everyone else gets 403."""
     target = _target(db, p, emp_code, "employee.assets")
     return _personal(db, p, f"employee.assets:{target.emp_code}", hr.get_laptop, db, p, target)
+
+
+# ------------------------------------------------------------------ self-service requests (explicit confirmation)
+class RefIn(BaseModel):
+    request_ref: str = Field(..., pattern=r"^(LR|WFH|IT)-[0-9A-Fa-f]{6}$")
+
+
+class DecideIn(RefIn):
+    decision: str = Field(..., pattern="^(approve|reject)$")
+    note: str = Field("", max_length=300)
+
+
+@router.post("/requests/submit", operation_id="submitRequest",
+             summary="Submit a draft leave/WFH request or IT ticket that the user has confirmed")
+def submit_request_endpoint(body: RefIn, p: Principal = Depends(rate_limited), db: Session = Depends(get_db)):
+    from ..answer import submit_request
+    return submit_request(db, p, body.request_ref)
+
+
+@router.post("/requests/decide", operation_id="decideRequest",
+             summary="Approve or reject a team member's pending request (managers / HR only)")
+def decide_request_endpoint(body: DecideIn, p: Principal = Depends(rate_limited), db: Session = Depends(get_db)):
+    from .. import requests_svc as rq
+    try:
+        r = rq.decide(db, p, body.request_ref, body.decision == "approve", body.note)
+    except rq.RequestError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    return scrub_payload({"request": rq.describe(db, r), "dataset": hr.dataset_label(db)})
+
+
+@router.get("/me/requests", operation_id="getMyRequests")
+def my_requests(p: Principal = Depends(rate_limited), db: Session = Depends(get_db)):
+    from .. import requests_svc as rq
+    return scrub_payload({"requests": [rq.describe(db, r) for r in rq.mine(db, p, open_only=False)],
+                          "approvals": [rq.describe(db, r) for r in rq.pending_for_approver(db, p)]})

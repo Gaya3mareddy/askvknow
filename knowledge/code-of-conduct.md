@@ -1,4 +1,5 @@
 ---
+effective: 2025-10-01
 title: Code of Conduct
 classification: public
 roles: employee

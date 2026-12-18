@@ -100,10 +100,34 @@ def build(intent: str, data: dict, *, citations: list | None = None, escalation:
     elif intent == "training" and d.get("trainings"):
         title = "Your trainings"
         facts = [_f(t.get("course"), f"{t.get('status')} · due {t.get('due') or '-'}") for t in d["trainings"]]
+    elif intent in ("request_draft", "request_submitted", "request_decided") and d.get("request"):
+        r = d["request"]
+        title = {"request_draft": "Draft - not submitted yet", "request_submitted": "Request submitted",
+                 "request_decided": f"Request {r.get('status', '').lower()}"}[intent]
+        subtitle = r.get("ref", "")
+        facts = [_f("Type", r.get("type")), _f("Dates", f"{r.get('start')} to {r.get('end')}" if r.get("start") else "-"),
+                 _f("Working days", r.get("days")), _f("Approver", r.get("approver")), _f("Status", r.get("status"))]
+    elif intent == "approvals":
+        title, subtitle = "Waiting for your approval", f"{len(d.get('approvals') or [])} request(s)"
+        facts = [_f(a.get("ref"), f"{a.get('employee')} · {a.get('type')} {a.get('start')}") for a in d.get("approvals") or []]
+    elif intent == "my_requests":
+        title = "Your requests"
+        facts = [_f(a.get("ref"), f"{a.get('type')} {a.get('start') or ''} · {a.get('status')}") for a in d.get("requests") or []]
+    elif intent == "briefing":
+        title = "Your daily briefing"
+        if d.get("next_holiday"):
+            facts.append(_f("Next holiday", f"{d['next_holiday']['name']} ({d['next_holiday']['date']})"))
+        for r in d.get("leave") or []:
+            facts.append(_f(r.get("type"), f"{_days(r.get('available'))} left"))
+        for t in d.get("policy_updates") or []:
+            facts.append(_f("Policy updated", t))
+    elif intent in ("out_of_scope", "clarify"):
+        title, subtitle = "Work topics only", "HR · leave · WFH · policies · IT · onboarding · branches"
     elif d.get("excerpts") or citations:
         title = "Sources"
         subtitle = "From approved company documents"
-        facts = [_f(f"[{c.get('id')}]", f"{c.get('title')}" + (f" - {c['section']}" if c.get("section") else ""))
+        facts = [_f(f"[{c.get('id')}]", f"{c.get('title')}" + (f" - {c['section']}" if c.get("section") else "")
+                    + (f" (effective {c['effective']})" if c.get("effective") else ""))
                  for c in (citations or [])]
     if len(facts) > MAX_FACTS:
         more = len(facts) - MAX_FACTS + 1

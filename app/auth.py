@@ -21,7 +21,10 @@ from .config import get_settings
 from .db import get_db
 from .models import Employee
 
-APP_ROLE_MAP = {"AskVKnow.Admin": "admin", "AskVKnow.HR": "hr", "AskVKnow.IT": "it"}
+APP_ROLE_MAP = {"AskVKnow.Admin": "admin", "AskVKnow.SuperAdmin": "admin", "AskVKnow.HR": "hr", "AskVKnow.IT": "it",
+                "AskVKnow.BranchAdmin": "branch_admin"}
+# Roles come ONLY from the signed Entra token (app roles) and the HR record (manager = has direct reports).
+# Anything a user claims in chat ("I'm the admin") is ignored. "admin" is the super administrator.
 
 
 class KeyProvider:
@@ -144,6 +147,8 @@ def get_principal(request: Request, db: Session = Depends(get_db)) -> Principal:
         channel=request.headers.get("X-AskVKnow-Channel", "api")[:40],
     )
     p.roles = {APP_ROLE_MAP[r] for r in p.token_roles if r in APP_ROLE_MAP}
+    if "admin" in p.roles:
+        p.roles.add("super_admin")
     p.employee = resolve_employee(db, claims)
     if p.employee is not None:
         p.roles.add("employee")

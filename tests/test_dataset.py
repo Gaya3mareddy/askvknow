@@ -28,11 +28,11 @@ def _db() -> Session:
 
 
 # ------------------------------------------------------------------ size and integrity
-def test_hundred_employees_in_eight_departments():
+def test_three_hundred_employees_in_ten_departments():
     with _db() as db:
-        assert db.scalar(select(func.count(Employee.id))) == 100
+        assert db.scalar(select(func.count(Employee.id))) == 300
         depts = db.scalars(select(Department)).all()
-        assert len(depts) == 8
+        assert len(depts) == 10
         for d in depts:
             head, hrbp = db.get(Employee, d.head_id), db.get(Employee, d.hr_partner_id)
             assert head is not None and head.department_id == d.id, d.name
@@ -72,11 +72,12 @@ def test_reporting_lines_reach_the_ceo_without_cycles():
 def test_per_employee_records_are_consistent():
     with _db() as db:
         emps = db.scalars(select(Employee)).all()
-        assert len({e.email for e in emps}) == 100
+        assert len({e.email for e in emps}) == 300
         # first names are unique, so a name in a question resolves to exactly one person
-        assert len({e.full_name.split()[0].lower() for e in emps}) == 100
+        assert len({e.full_name.split()[0].lower() for e in emps}) == 300
         for e in emps:
-            assert db.scalar(select(func.count(LeaveBalance.id)).where(LeaveBalance.employee_id == e.id)) == 3
+            assert db.scalar(select(func.count(LeaveBalance.id)).where(LeaveBalance.employee_id == e.id,
+                                                                        LeaveBalance.year == date.today().year)) == 3
             bad_days = db.scalars(select(Attendance).where(Attendance.employee_id == e.id,
                                                            Attendance.day < e.join_date)).all()
             assert not bad_days, e.emp_code
@@ -88,7 +89,7 @@ def test_per_employee_records_are_consistent():
 
 
 def test_old_twenty_person_database_is_topped_up(monkeypatch, tmp_path):
-    """A database seeded before this dataset existed (20 people) grows to 100 on the next start."""
+    """A database seeded before this dataset existed (20 people) grows to the full 300 on the next start."""
     eng = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
     event.listen(eng, "connect", lambda c, _r: c.execute("PRAGMA foreign_keys=ON"))
     Base.metadata.create_all(eng)
@@ -98,10 +99,10 @@ def test_old_twenty_person_database_is_topped_up(monkeypatch, tmp_path):
         assert db.scalar(select(func.count(Employee.id))) == 20
         monkeypatch.undo()
         seed_mod.seed(db)  # what the app does on its next start
-        assert db.scalar(select(func.count(Employee.id))) == 100
+        assert db.scalar(select(func.count(Employee.id))) == 300
         seed_mod.seed(db)  # and again: nothing is added twice
-        assert db.scalar(select(func.count(Employee.id))) == 100
-        assert db.scalar(select(func.count(LaptopAllocation.id)).where(LaptopAllocation.status != "Returned")) == 100
+        assert db.scalar(select(func.count(Employee.id))) == 300
+        assert db.scalar(select(func.count(LaptopAllocation.id)).where(LaptopAllocation.status != "Returned")) == 300
 
 
 # ------------------------------------------------------------------ labelling

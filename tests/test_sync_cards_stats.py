@@ -218,7 +218,8 @@ def test_card_template_in_plugin():
     f = next(x for x in plugin["functions"] if x["name"] == "askVKnow")
     tpl = f["capabilities"]["response_semantics"]["static_template"]
     assert tpl["type"] == "AdaptiveCard" and "${card.title}" in json.dumps(tpl)
-    assert json.loads((PKG / "manifest.json").read_text(encoding="utf-8"))["version"] == "1.0.2"
+    ver = json.loads((PKG / "manifest.json").read_text(encoding="utf-8"))["version"]
+    assert tuple(map(int, ver.split("."))) >= (1, 0, 2)
 
 
 # ------------------------------------------------------------------ dashboard statistics

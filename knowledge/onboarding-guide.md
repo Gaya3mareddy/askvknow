@@ -1,4 +1,5 @@
 ---
+effective: 2026-01-15
 title: New Joiner Onboarding Guide
 classification: internal
 roles: employee

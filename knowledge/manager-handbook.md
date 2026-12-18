@@ -1,4 +1,5 @@
 ---
+effective: 2025-10-01
 title: People Manager Handbook
 classification: confidential
 roles: manager,hr,admin

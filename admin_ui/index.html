@@ -148,12 +148,12 @@ async function boot() {
   $("#logoutBtn").onclick = () => pca ? pca.logoutRedirect() : location.reload();
   const isAdmin = me.roles.includes("admin");
   const groups = isAdmin ? [
-      ["Insights", ["Dashboard", "Diagnostics"]],
+      ["Insights", ["Dashboard", "Branches", "Diagnostics"]],
       ["Content", ["Knowledge", "SharePoint sync", "HR data import"]],
       ["People", ["Employees", "Onboarding & contacts", "Escalations"]],
       ["Security", ["Access policies", "Restricted topics", "Audit log"]]]
-    : [["Insights", ["Dashboard"]], ["People", ["Escalations"]], ["Security", ["Audit log"]]];
-  const icons = { "Dashboard": "▦", "Diagnostics": "✓", "Knowledge": "▤", "SharePoint sync": "⟳", "HR data import": "⇪",
+    : [["Insights", ["Dashboard", "Branches"]], ["People", ["Escalations"]], ["Security", ["Audit log"]]];
+  const icons = { "Branches": "⌂", "Dashboard": "▦", "Diagnostics": "✓", "Knowledge": "▤", "SharePoint sync": "⟳", "HR data import": "⇪",
     "Employees": "☺", "Onboarding & contacts": "☏", "Escalations": "⚑", "Access policies": "⚿", "Restricted topics": "⊘", "Audit log": "≣" };
   $("#tabs").innerHTML = groups.map(([g, items]) => `<div class="navgroup">${g}</div>` +
     items.map(t => `<button data-t="${t}"><span class="ic">${icons[t] || "•"}</span>${t}</button>`).join("")).join("");
@@ -165,7 +165,7 @@ function show(tab) {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
   $("#pageTitle").textContent = tab;
   $("#view").innerHTML = `<div class="card muted">Loading…</div>`;
-  ({ "Dashboard": dashboard, "Diagnostics": overview, "Knowledge": kb, "SharePoint sync": sync, "Access policies": policies,
+  ({ "Dashboard": dashboard, "Branches": branchesPage, "Diagnostics": overview, "Knowledge": kb, "SharePoint sync": sync, "Access policies": policies,
      "Restricted topics": topics, "Onboarding & contacts": onboarding, "HR data import": hrimport, "Employees": employees,
      "Escalations": escalations, "Audit log": auditlog })[tab]()
     .catch(e => $("#view").innerHTML = `<div class="card bad">${esc(e.message)}</div>`);
@@ -234,6 +234,34 @@ async function dashboard() {
   $("#d_days").onchange = e => { window._days = +e.target.value; dashboard(); };
 }
 
+async function branchesPage() {
+  const d = await api("/admin/api/branches");
+  const isAdmin = me.roles.includes("admin");
+  const pct = x => (x * 100).toFixed(0) + "%";
+  $("#view").innerHTML = `
+  <div class="kpis">
+    <div class="kpi"><div class="l">Branches</div><div class="v">${d.branches.length}</div><div class="s">${[...new Set(d.branches.map(b => b.city))].length} cities</div></div>
+    <div class="kpi"><div class="l">Employees</div><div class="v">${d.branches.reduce((a, b) => a + b.employees, 0)}</div><div class="s">active</div></div>
+    <div class="kpi"><div class="l">Seats free</div><div class="v">${d.branches.reduce((a, b) => a + b.seats_available, 0)}</div><div class="s">of ${d.branches.reduce((a, b) => a + b.seating_capacity, 0)}</div></div>
+    <div class="kpi"><div class="l">On leave today</div><div class="v">${d.branches.reduce((a, b) => a + b.on_leave_today, 0)}</div><div class="s">all branches</div></div>
+  </div>
+  <div class="card"><h2>Branches</h2><p class="sub">Live figures from the HR data. Attendance = present or WFH share of working days, last 30 days.</p>
+  <table><thead><tr><th>Branch</th><th>Branch head</th><th>Employees</th><th>Seats free</th><th>Attendance</th><th>On leave today</th><th>Spare laptops</th><th>Branch admins</th></tr></thead><tbody>
+  ${d.branches.map(b => `<tr><td><b>${esc(b.branch)}</b>${b.hq ? ' <span class="chip">HQ</span>' : ""}<div class="muted">${esc(b.city)}, ${esc(b.state)} · ${esc(b.working_hours)}</div></td>
+    <td>${b.branch_head ? esc(b.branch_head.name) + `<div class="muted">${esc(b.branch_head.email)}</div>` : "-"}</td>
+    <td>${b.employees}</td><td>${b.seats_available} / ${b.seating_capacity}</td><td>${pct(b.attendance_30d)}</td><td>${b.on_leave_today}</td><td>${b.spare_laptops}</td>
+    <td>${b.admins.map(a => `<div>${esc(a)} ${isAdmin ? `<button class="btn ghost sm" data-rm="${esc(a)}" data-code="${esc(b.code)}">×</button>` : ""}</div>`).join("") || '<span class="muted">none</span>'}</td></tr>`).join("")}</tbody></table></div>
+  ${isAdmin ? `<div class="card"><h2>Assign a branch administrator</h2><p class="sub">The person also needs the <b>AskVKnow.BranchAdmin</b> app role in Entra (Enterprise applications → AskVKnow API → Users and groups). They then see figures only for the branches assigned here (their own branch if none).</p>
+    <div class="row"><div><label>Work email</label><input id="ba_email" placeholder="name@yourcompany.com"></div>
+    <div><label>Branch</label><select id="ba_branch">${d.branches.map(b => `<option value="${esc(b.code)}">${esc(b.branch)}</option>`).join("")}</select></div></div>
+    <button class="btn" id="ba_add">Assign</button></div>` : ""}`;
+  if ($("#ba_add")) $("#ba_add").onclick = async () => {
+    await api("/admin/api/branch-admins", { method: "POST", body: JSON.stringify({ email: $("#ba_email").value.trim(), branch_code: $("#ba_branch").value }) });
+    toast("Assigned"); branchesPage(); };
+  $("#view").onclick = async e => { if (e.target.dataset.rm && confirm("Remove this branch administrator?")) {
+    await api(`/admin/api/branch-admins?email=${encodeURIComponent(e.target.dataset.rm)}&branch_code=${encodeURIComponent(e.target.dataset.code)}`, { method: "DELETE" }); branchesPage(); } };
+}
+
 const KIND_NAMES = { documents: "Document folder", employees: "Employees file", leave_balances: "Leave balances file", holidays: "Holidays file" };
 async function sync() {
   const d = await api("/admin/api/sync");
@@ -300,6 +328,8 @@ async function kb() {
       <div><label>Classification</label><select id="k_class"><option>public</option><option selected>internal</option><option>confidential</option><option>restricted</option></select></div>
       <div><label>Allowed roles (csv)</label><input id="k_roles" value="employee"></div>
       <div><label>Departments (csv, blank = all)</label><input id="k_depts"></div></div>
+    <div class="row"><div><label>Applies to branches (codes, blank = all)</label><input id="k_branches" placeholder="e.g. CHN-OMR, VSKP-RKD"></div>
+      <div><label>Effective date</label><input id="k_eff" type="date"></div></div>
     <button class="btn" id="k_up">Upload</button> <span id="k_prog" class="muted"></span>
     <div id="k_res"></div>
     <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
@@ -317,7 +347,8 @@ async function kb() {
     const files = [...$("#k_file").files]; if (!files.length) return toast("Choose one or more files");
     if (files.length > 20) return toast("At most 20 files at a time");
     const common = fd => { fd.append("classification", $("#k_class").value); fd.append("allowed_roles", $("#k_roles").value);
-      fd.append("allowed_departments", $("#k_depts").value); return fd; };
+      fd.append("allowed_departments", $("#k_depts").value); fd.append("applies_to_branches", $("#k_branches").value);
+      fd.append("effective_date", $("#k_eff").value); return fd; };
     $("#k_up").disabled = true; $("#k_prog").textContent = `Uploading ${files.length} file(s)… large PDFs can take a minute`;
     try {
       if (files.length === 1) {

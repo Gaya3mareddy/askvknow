@@ -1,4 +1,5 @@
 ---
+effective: 2026-01-15
 title: Hybrid Work (WFH) Policy
 classification: internal
 roles: employee

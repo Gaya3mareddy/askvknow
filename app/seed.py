@@ -23,7 +23,7 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from . import knowledge
@@ -35,8 +35,8 @@ from .rbac import DEFAULT_POLICIES
 
 DOMAIN = os.getenv("SYNTHETIC_EMAIL_DOMAIN", "northwind.example")
 KB_DIR = Path(__file__).resolve().parent.parent / "knowledge"
-DATASET_VERSION = "2"
-DATASET_LABEL = ("SYNTHETIC TEST DATA - Northwind Analytics India is a fictional company; "
+DATASET_VERSION = "3"
+DATASET_LABEL = ("SYNTHETIC TEST DATA - Northwind Analytics India (6 branches, 300 employees) is a fictional company; "
                  "every person and record is invented")
 
 # code, name, designation, dept, manager_code, location, join_days_ago, probation_days, work_mode
@@ -255,6 +255,8 @@ def _attendance(db: Session, e: Employee, rnd: random.Random) -> None:
 
 ONBOARDING_TEMPLATE = [
     (0, "Collect your laptop", "From the IT asset desk at your office. Bring your offer letter or ID.", "IT"),
+    (0, "Collect your access card", "From your branch reception (Facilities). Bring a photo ID; the card opens your floor and parking.", "Facilities"),
+    (1, "Attend induction", "Company induction with HR, 10:00 AM - 1:00 PM in your branch training room (or Teams for remote joiners).", "HR"),
     (0, "Set up MFA and sign in to Teams", "IT helps you enrol Microsoft Authenticator.", "IT"),
     (1, "Submit joining documents", "Upload ID, address proof and bank details in the HR portal (not in chat).", "HR"),
     (2, "Meet your manager and buddy", "Your manager sets goals for your first 30 days.", "Manager"),
@@ -381,8 +383,8 @@ def extend(db: Session) -> None:
         return
     rnd = random.Random(4242)
     today, year = date.today(), date.today().year
-    locs = {"HYD": db.scalar(select(Location).where(Location.name == "Hyderabad HQ")),
-            "BLR": db.scalar(select(Location).where(Location.name == "Bengaluru Office"))}
+    locs = {"HYD": db.scalar(select(Location).where(or_(Location.name == "Hyderabad HQ", Location.code == "HYD-HTC"))),
+            "BLR": db.scalar(select(Location).where(or_(Location.name == "Bengaluru Office", Location.code == "BLR-BEL")))}
     depts = {d.name: d for d in db.scalars(select(Department))}
     for name in DEPT_HEADS_EXTRA:
         if name not in depts:
@@ -460,6 +462,12 @@ def extend(db: Session) -> None:
         if (resource, role, scope) not in have and (resource == "employee.assets" or role == "it"):
             db.add(AccessPolicy(resource=resource, role=role, scope=scope, description=desc))
 
+    # Version 3: six branches and 300 employees (app/seed_branches.py)
+    from . import seed_branches
+    seed_branches.upgrade(db, DOMAIN, _restricted, _leave, _attendance, _onboarding, LAPTOPS)
+    seed_branches.fill_attendance(db)
+    load_knowledge_dir(db, only_missing=True)
+
     for key, value in (("dataset", DATASET_LABEL), ("dataset_version", DATASET_VERSION)):
         row = db.get(Setting, key)
         if row:
@@ -469,8 +477,11 @@ def extend(db: Session) -> None:
     db.commit()
 
 
-def load_knowledge_dir(db: Session, folder: Path = KB_DIR) -> int:
-    """Ingest knowledge/*.md. Front matter lines: classification, roles, departments, title, uri."""
+def load_knowledge_dir(db: Session, folder: Path = KB_DIR, only_missing: bool = False) -> int:
+    """Ingest knowledge/*.md. Front matter lines: classification, roles, departments, title, uri, effective
+    (YYYY-MM-DD), branches (csv of branch codes), employment (csv of employment types).
+    only_missing=True adds new files and fills effective dates on existing ones (used by dataset upgrades)."""
+    from .models import KnowledgeSource
     n = 0
     for path in sorted(folder.glob("*.md")):
         raw = path.read_text(encoding="utf-8")
@@ -482,11 +493,20 @@ def load_knowledge_dir(db: Session, folder: Path = KB_DIR) -> int:
                 if ":" in line:
                     k, v = line.split(":", 1)
                     meta[k.strip()] = v.strip()
-        knowledge.ingest(db, title=meta.get("title", path.stem.replace("-", " ").title()), text=body, embed=False,
+        title = meta.get("title", path.stem.replace("-", " ").title())
+        eff = date.fromisoformat(meta["effective"]) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", meta.get("effective", "")) else None
+        existing = db.scalar(select(KnowledgeSource).where(KnowledgeSource.title == title)) if only_missing else None
+        if existing is not None:
+            existing.effective_date = existing.effective_date or eff
+            existing.applies_to_branches = existing.applies_to_branches or meta.get("branches", "")
+            continue
+        knowledge.ingest(db, title=title, text=body, embed=False,
                          classification=meta.get("classification", "internal"),
                          allowed_roles=meta.get("roles", "employee"), allowed_departments=meta.get("departments", ""),
-                         uri=meta.get("uri", f"kb://{path.name}"), owner=meta.get("owner", "HR"))
+                         uri=meta.get("uri", f"kb://{path.name}"), owner=meta.get("owner", "HR"), effective_date=eff,
+                         applies_to_branches=meta.get("branches", ""), applies_to_employment=meta.get("employment", ""))
         n += 1
+    db.commit()
     return n
 
 

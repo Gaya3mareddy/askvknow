@@ -1,4 +1,5 @@
 ---
+effective: 2026-04-01
 title: Leave Policy
 classification: internal
 roles: employee

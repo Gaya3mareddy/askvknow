@@ -1,4 +1,5 @@
 ---
+effective: 2026-07-01
 title: IT Support Guide
 classification: internal
 roles: employee

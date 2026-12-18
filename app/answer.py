@@ -20,7 +20,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import audit, graph, hr_service as hr, knowledge, llm
+from . import analytics, audit, graph, hr_service as hr, knowledge, llm, requests_svc as rq, scope_guard
 from .auth import Principal
 from .config import get_settings
 from .gateway import (SENSITIVE_FIELD_TERMS, TEAM_DATA_TERMS, detect_injection, detect_pii, mask_pii,
@@ -43,12 +43,16 @@ class Answer:
     suggestions: list[str] = field(default_factory=list)
     correlation_id: str = ""
     dataset: str = ""  # "SYNTHETIC TEST DATA - ..." while the demo dataset is loaded
+    user: dict = field(default_factory=dict)  # who is asking (from Entra + HR record), for personal replies
+    action: dict | None = None  # a draft that needs the user's explicit confirmation
+    card_override: dict | None = None
 
     def to_dict(self) -> dict:
         from . import cards
         d = self.__dict__.copy()
-        d["card"] = cards.build(self.intent, self.data, citations=self.citations, escalation=self.escalation,
-                                blocked=self.blocked)
+        d.pop("card_override", None)
+        d["card"] = self.card_override or cards.build(self.intent, self.data, citations=self.citations,
+                                                       escalation=self.escalation, blocked=self.blocked)
         return scrub_payload(d)
 
 
@@ -58,6 +62,7 @@ INTENTS: list[tuple[str, re.Pattern]] = [
     ("direct_reports", re.compile(r"\b(my (direct )?reports|direct reports|who reports to me|my reportees)\b", re.I)),
     ("manager", re.compile(r"\b(manager|boss|supervisor|reporting to|report to|reports? to)\b|मैनेजर|प्रबंधक|మేనేజర్", re.I)),
     ("team", re.compile(r"\b(team ?mates?|team members?|my team|colleagues|peers|co-?workers)\b|टीम|సహోద్యోగ|టీమ్", re.I)),
+    ("it_support", re.compile(r"\b(install\w*|not working|isn'?t working|broken|crash\w*|error|slow|keeps? (disconnecting|crashing)|won'?t (start|connect|open))\b", re.I)),
     ("laptop", re.compile(r"\b(laptop|machine|device|asset)s?\b.{0,30}\b(collect|pick|get|receive|where)|\b(collect|pick up|get)\b.{0,20}\blaptop|\b(my|assigned|which|what) (laptop|asset)s?\b|\basset tag\b|लैपटॉप|ల్యాప్‌టాప్", re.I)),
     ("policy", re.compile(r"\b(unused|carry|carried|lapse|lapses|encash\w*|next year|notice period|how much notice|notice do i|rules? for|allowed to|what happens if|budget|sponsor\w*|reimburs\w*|retakes?|exam fee|referrals?|refer a)\b|\b(polic(y|ies)|carry forward|carried forward|encash\w*|how (do|can|should) i apply|how to apply|procedure|process for|rules? (for|on|about))\b|नीति|పాలసీ", re.I)),
     ("leave_eligibility", re.compile(r"\b(eligib\w*|entitled|can i (take|apply|avail))\b.{0,40}\b(leave|maternity|paternity|sabbatical)|\b(maternity|paternity|bereavement|sabbatical)\b", re.I)),
@@ -201,6 +206,7 @@ def ask(db: Session, p: Principal, question: str, conversation_id: str | None = 
 
     def finish(ans: Answer, decision: str = "allow", reason: str = "", resource: str = "") -> Answer:
         ans.dataset = hr.dataset_label(db)
+        ans.user = _user_context(db, p, me)
         allow_e, allow_p = _allow_lists(ans.data, {"email": me.email})
         ans.answer, leaked = mask_pii(ans.answer, allow_e, allow_p)
         ans.data = json.loads(mask_pii(json.dumps(ans.data, ensure_ascii=False), allow_e, allow_p)[0])
@@ -234,6 +240,87 @@ def ask(db: Session, p: Principal, question: str, conversation_id: str | None = 
             ans.escalation = {"ticket": esc.ticket, "queue": queue}
             ans.answer += f" (Ticket {esc.ticket} raised with {queue}.)"
         return finish(ans, "block", f"restricted topic: {hit.name}", "gateway.restricted_topic")
+
+    # 2b. thanks / off-topic (before any HR intent, so "manager of Manchester United" isn't about *your* manager)
+    if scope_guard.is_ack(question):
+        return finish(Answer(f"You're welcome, {_first(me.full_name)}! Anything else I can help with?", "ack", **base))
+    if scope_guard.off_topic_category(question) and scope_guard.classify(question, has_intent=False) == "out":
+        return finish(Answer(scope_guard.REJECT, "out_of_scope", **base), "out_of_scope",
+                      "not an organisation question: " + (scope_guard.off_topic_category(question) or ""))
+
+    # 2c. self-service requests: confirm / cancel a draft, approve, create
+    pending_draft = rq.last_draft(db, p, conv) if conversation_id else None
+    if pending_draft and rq.CONFIRM_RE.match(question):
+        return finish(_request_submitted(db, p, pending_draft.ref, base))
+    if pending_draft and rq.CANCEL_RE.match(question):
+        r = rq.cancel(db, p, pending_draft.ref)
+        return finish(Answer(f"Cancelled draft **{r.ref}**. Nothing was submitted.", "request_cancelled", **base))
+    if (rq.CONFIRM_RE.match(question) or rq.CANCEL_RE.match(question)) and len(question.split()) <= 4:
+        return finish(Answer("There's no draft request waiting in this conversation. To start one, say for example "
+                             "\"apply casual leave on Monday\" or \"raise an IT ticket: my VPN keeps disconnecting\".",
+                             "request_invalid", **base))
+    m = rq.DECIDE_RE.search(question)
+    if m:
+        try:
+            r = rq.decide(db, p, m.group(2), m.group(1).lower() == "approve")
+        except rq.RequestError as exc:
+            return finish(Answer(str(exc), "denied", blocked=True, **base), "deny", str(exc), m.group(2).upper())
+        d = rq.describe(db, r)
+        return finish(Answer(f"**{r.ref}** for {d['employee']} ({d['type']}, {d['start']} to {d['end']}) is now **{r.status}**.",
+                             "request_decided", data={"request": d}, **base), resource=r.ref)
+    if re.search(r"\b(pending|waiting) (approvals?|requests?)\b|\bapprovals? (pending|waiting)\b|\bto approve\b", question, re.I):
+        reqs = rq.pending_for_approver(db, p)
+        rows = [rq.describe(db, r) for r in reqs]
+        txt = ("Waiting for your approval:\n" + "\n".join(
+            f"- **{x['ref']}** {x['employee']}: {x['type']} {x['start']}" + (f" to {x['end']}" if x['end'] != x['start'] else "")
+            + f" ({x['days']:g} day{'s' if x['days'] != 1 else ''})" for x in rows)
+            + "\n\nSay \"approve LR-...\" or \"reject LR-...\".") if rows else "Nothing is waiting for your approval."
+        return finish(Answer(txt, "approvals", data={"approvals": rows}, **base))
+    if re.search(r"\b(my|status of my) (requests?|leave requests?|tickets?|applications?)\b", question, re.I):
+        rows = [rq.describe(db, r) for r in rq.mine(db, p, open_only=False)]
+        txt = ("Your recent requests:\n" + "\n".join(f"- **{x['ref']}** {x['type']} {x['start'] or ''} - {x['status']}" for x in rows)) \
+            if rows else "You have no requests yet."
+        return finish(Answer(txt, "my_requests", data={"requests": rows}, **base))
+    kind = rq.kind_of(question)
+    if kind and not re.search(r"\b(how|policy|rules?|can i|eligible|process)\b", question, re.I):
+        try:
+            r = rq.draft(db, p, kind, question, conv)
+        except rq.RequestError as exc:
+            return finish(Answer(str(exc), "request_invalid", suggestions=["How many leaves do I have?"], **base))
+        d = rq.describe(db, r)
+        what = (f"**{d['type']}** from **{d['start']}** to **{d['end']}** ({d['days']:g} working day{'s' if d['days'] != 1 else ''}), "
+                f"approver: {d['approver']}") if r.kind != "it_ticket" else f"an **IT ticket**: \"{d['reason']}\""
+        ans = Answer(f"I've prepared {what}. Draft **{r.ref}** is **not submitted yet**. Reply **confirm** to submit it "
+                     "or **cancel** to discard it.", "request_draft", data={"request": d}, **base)
+        ans.action = {"type": "confirm_request", "request_ref": r.ref, "operation": "submitRequest",
+                      "summary": f"{d['type']} {d['start'] or ''}".strip()}
+        return finish(ans, resource=r.ref)
+
+    # 2d. daily briefing
+    if re.search(r"\b(brief me|briefing|my day|what'?s (new|up|on) (today|for me)|today'?s (summary|update)|daily (summary|update))\b", question, re.I):
+        return finish(_briefing(db, p, me, base))
+
+    # 2e. branch & organisation questions (headcount, attendance, seats, branch heads, leave today ...)
+    last_turn = db.scalar(select(ConversationTurn).where(ConversationTurn.conversation_id == conv,
+                                                         ConversationTurn.employee_id == me.id)
+                          .order_by(ConversationTurn.id.desc()).limit(1)) if conversation_id else None
+    bm = analytics.br.resolve(db, question)
+    metric = analytics.detect(question, bm.found or bool(bm.unknown))
+    personal = re.search(r"\b(i|my|me|mine|am i)\b", question, re.I) and not re.search(
+        r"\b(my team|our|branch|branches|office|employees|people|everyone|company|organi[sz]ation)\b", question, re.I)
+    org_slots = {}
+    if not metric and last_turn and last_turn.intent == "org_stats" and (
+            FOLLOW_UP.match(question) or bm.found or analytics.period_of(question, "")) and classify(question) is None:
+        org_slots = json.loads(last_turn.slots or "{}")
+        metric = org_slots.get("metric")
+    if metric and not personal:
+        res = analytics.answer(db, p, question, metric=metric, slots=org_slots)
+        ans = Answer(res.text, "org_stats" if not res.denied else "denied", data=res.data, blocked=res.denied,
+                     citations=[] if res.denied else [{"id": 1, "title": "HR data service", "section": f"Branch analytics - {res.metric}",
+                                                      "uri": "hr://analytics/" + res.metric, "classification": "internal"}], **base)
+        ans.card_override = res.card
+        ans.data["_slots"] = res.slots
+        return finish(ans, "deny" if res.denied else "allow", res.reason, f"analytics.{res.metric}")
 
     # 3. questions about other employees ----------------------------------------------
     others = _mentioned_employees(db, question, me)
@@ -307,7 +394,9 @@ def ask(db: Session, p: Principal, question: str, conversation_id: str | None = 
         last = db.scalar(select(ConversationTurn).where(ConversationTurn.conversation_id == conv,
                                                          ConversationTurn.employee_id == me.id)
                          .order_by(ConversationTurn.id.desc()).limit(1))
-        if last and last.intent not in ("blocked", "restricted", "denied", "escalated", "sensitive_self"):
+        if last and last.intent not in ("blocked", "restricted", "denied", "escalated", "sensitive_self", "out_of_scope",
+                                        "clarify", "ack", "org_stats", "briefing", "approvals", "my_requests") \
+                and not last.intent.startswith("request"):
             intent = intent or last.intent
             if intent == last.intent:
                 slots = json.loads(last.slots or "{}")
@@ -315,6 +404,11 @@ def ask(db: Session, p: Principal, question: str, conversation_id: str | None = 
         lt = leave_type_in(question)
         if lt:
             slots["leave_type"] = lt
+    if intent is None:  # nothing matched: is it a work question at all?
+        verdict = scope_guard.classify(question, has_intent=False)
+        if verdict == "out":
+            return finish(Answer(scope_guard.REJECT, "out_of_scope", **base), "out_of_scope", "classifier: off topic")
+        slots["_scope"] = verdict
     intent = intent or "policy"
 
     # 5. execute --------------------------------------------------------------------------
@@ -509,6 +603,9 @@ def _execute(db: Session, p: Principal, me: Employee, intent: str, question: str
 def _rag(db: Session, p: Principal, me: Employee, intent: str, question: str, lang: str, base: dict) -> Answer:
     s = get_settings()
     hits = [h for h in knowledge.search(db, p, question, k=max(s.rag_top_k, 1)) if h.relevant()]
+    if not hits and intent == "policy" and scope_guard.classify(question, has_intent=False) == "unsure":
+        return Answer(scope_guard.UNSURE, "clarify", suggestions=["How many leaves do I have?", "What is the WFH policy?",
+                                                                 "Where do I collect my laptop?"], **base)
     if not hits:
         queue = "IT" if intent == "it_support" else "HR"
         esc = create_escalation(db, p, question, queue)
@@ -536,3 +633,79 @@ def _rag(db: Session, p: Principal, me: Employee, intent: str, question: str, la
         data["it_contacts"] = hr.get_contacts(db, me, "IT")
     return Answer(text, intent if intent != "policy" else "policy", citations=cits, data=data,
                   suggestions=["Talk to HR"], **base)
+
+
+def _user_context(db: Session, p: Principal, me: Employee) -> dict:
+    """Who is asking, from the signed-in identity and the HR record (never from the question)."""
+    mgr = me.manager
+    roles = sorted(r for r in p.roles if r != "employee") or ["employee"]
+    return {"first_name": _first(me.full_name), "name": me.full_name, "designation": me.designation,
+            "department": me.department.name if me.department else "", "branch": me.location.name if me.location else "",
+            "city": me.location.city if me.location else "", "team": me.team or "",
+            "manager": mgr.full_name if mgr else "", "roles": roles,
+            "new_joiner": (hr.today() - me.join_date).days <= 30}
+
+
+def _request_submitted(db: Session, p: Principal, ref: str, base: dict) -> Answer:
+    try:
+        r = rq.confirm(db, p, ref)
+    except rq.RequestError as exc:
+        return Answer(str(exc), "request_invalid", **base)
+    d = rq.describe(db, r)
+    if r.kind == "it_ticket":
+        txt = f"Submitted IT ticket **{r.ref}**. The IT service desk will contact you."
+    else:
+        txt = (f"Submitted **{r.ref}**: {d['type']} {d['start']} to {d['end']} ({d['days']:g} day{'s' if d['days'] != 1 else ''}). "
+               f"It's now **pending** with {d['approver']}.")
+    return Answer(txt, "request_submitted", data={"request": d}, **base)
+
+
+def submit_request(db: Session, p: Principal, ref: str) -> dict:
+    """Used by the Copilot action submitRequest (Copilot shows its own confirmation before calling it)."""
+    ans = _request_submitted(db, p, ref, dict(language="en", conversation_id="", correlation_id=uuid.uuid4().hex[:16]))
+    ans.user = _user_context(db, p, p.employee)
+    ans.dataset = hr.dataset_label(db)
+    return ans.to_dict()
+
+
+def _briefing(db: Session, p: Principal, me: Employee, base: dict) -> Answer:
+    from datetime import date as _d, datetime as _dt, timedelta as _td
+    first = _first(me.full_name)
+    today = _d.today()
+    lines, data = [], {}
+    from .models import Attendance
+    att = db.scalar(select(Attendance).where(Attendance.employee_id == me.id, Attendance.day == today))
+    if att:
+        lines.append(f"Today ({today.strftime('%a %d %b')}): marked **{att.status}**" + (f", checked in {att.check_in}" if att.check_in else ""))
+    hol = hr.get_holidays(db, me, limit=1)
+    if hol:
+        lines.append(f"Next holiday: **{hol[0]['name']}** on {hol[0]['day']}, {hol[0]['date']}")
+        data["next_holiday"] = hol[0]
+    try:
+        bal = hr.get_leave_balance(db, p, me)
+        data["leave"] = bal
+        lines.append("Leave: " + ", ".join(f"{r['type']} {_n(r['available'])}" for r in bal))
+    except hr.AccessDenied:
+        pass
+    approvals = rq.pending_for_approver(db, p)
+    if approvals:
+        lines.append(f"**{len(approvals)}** request(s) waiting for your approval (" + ", ".join(r.ref for r in approvals[:3]) + ")")
+    mine = [r for r in rq.mine(db, p) if r.status in ("Pending", "Open")]
+    if mine:
+        lines.append("Your open requests: " + ", ".join(f"{r.ref} ({r.status})" for r in mine[:3]))
+    ob = hr.get_onboarding(db, p, me)
+    due = [t for t in ob["trainings"] if t["status"] != "Completed" and t["due"] and t["due"] <= (today + _td(days=14)).isoformat()]
+    if due:
+        lines.append("Trainings due soon: " + ", ".join(f"{t['course']} ({t['due']})" for t in due[:3]))
+    if (today - me.join_date).days <= 30:
+        pending = [t for t in ob["tasks"] if t["status"] != "Done"]
+        done = len(ob["tasks"]) - len(pending)
+        lines.append(f"Onboarding: {done} of {len(ob['tasks'])} done" + (f"; next: **{pending[0]['title']}**" if pending else ""))
+    changed = [k for k in knowledge.permitted_sources(db, p) if k.updated_at and k.updated_at.date() >= today - _td(days=14)
+               and k.version > 1]
+    if changed:
+        lines.append("Policy updates: " + ", ".join(f"{k.title} (v{k.version})" for k in changed[:3]))
+        data["policy_updates"] = [k.title for k in changed]
+    txt = f"Good {'morning' if _dt.now().hour < 12 else 'day'}, {first}! Here's your briefing:\n" + \
+        "\n".join(f"- {x}" for x in lines)
+    return Answer(txt, "briefing", data=data, suggestions=["Show my pending approvals", "Apply casual leave tomorrow"], **base)

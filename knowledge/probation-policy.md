@@ -1,4 +1,5 @@
 ---
+effective: 2026-07-01
 title: Probation and Confirmation Policy
 classification: internal
 roles: employee

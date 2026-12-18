@@ -37,6 +37,12 @@ paths:
                   blocked: { type: boolean }
                   conversation_id: { type: string }
                   dataset: { type: string, description: "SYNTHETIC TEST DATA ... while demo data is loaded" }
+                  user:
+                    type: object
+                    description: The signed-in employee (first_name, designation, department, branch, team, manager, roles, new_joiner)
+                  action:
+                    type: object
+                    description: Present when a draft needs the user's explicit confirmation (request_ref to pass to submitRequest)
                   card:
                     type: object
                     description: Exact figures for display (shown as a card)
@@ -131,6 +137,54 @@ paths:
                   ticket: { type: string }
                   queue: { type: string }
                   status: { type: string }
+  /api/v1/requests/submit:
+    post:
+      operationId: submitRequest
+      summary: Submit a draft leave request, WFH request or IT ticket after the user confirmed it
+      description: Only call this after the user explicitly confirms the draft that askVKnow returned in data.request / action.request_ref.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_ref]
+              properties:
+                request_ref: { type: string, description: "Draft reference from the askVKnow result, e.g. LR-1A2B3C" }
+      responses:
+        "200":
+          description: The submitted request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  answer: { type: string }
+                  intent: { type: string }
+  /api/v1/requests/decide:
+    post:
+      operationId: decideRequest
+      summary: Approve or reject a team member's pending leave or WFH request (managers and HR only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_ref, decision]
+              properties:
+                request_ref: { type: string }
+                decision: { type: string, enum: [approve, reject] }
+                note: { type: string }
+      responses:
+        "200":
+          description: The decided request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request: { type: object }
 components:
   securitySchemes:
     entra:

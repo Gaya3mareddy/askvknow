@@ -17,6 +17,7 @@ def utcnow() -> datetime:
 
 
 class Location(Base):
+    """A branch (office). Hierarchy: country > state > city > branch > departments/teams > employees."""
     __tablename__ = "locations"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120), unique=True)
@@ -25,6 +26,19 @@ class Location(Base):
     laptop_collection_hours: Mapped[str] = mapped_column(String(120), default="")
     it_desk: Mapped[str] = mapped_column(Text, default="")
     reception: Mapped[str] = mapped_column(Text, default="")
+    code: Mapped[str] = mapped_column(String(20), default="")          # e.g. HYD-GCB
+    short_name: Mapped[str] = mapped_column(String(60), default="")    # e.g. Gachibowli
+    aliases: Mapped[str] = mapped_column(String(300), default="")      # csv of other names people use
+    city: Mapped[str] = mapped_column(String(80), default="")
+    state: Mapped[str] = mapped_column(String(80), default="")
+    country: Mapped[str] = mapped_column(String(80), default="India")
+    branch_head_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id", use_alter=True), nullable=True)
+    seating_capacity: Mapped[int] = mapped_column(Integer, default=0)
+    working_hours: Mapped[str] = mapped_column(String(200), default="")
+    facilities: Mapped[str] = mapped_column(Text, default="")
+    spare_laptops: Mapped[int] = mapped_column(Integer, default=0)
+    phone: Mapped[str] = mapped_column(String(40), default="")
+    is_hq: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class Department(Base):
@@ -52,6 +66,8 @@ class Employee(Base):
     work_mode: Mapped[str] = mapped_column(String(30), default="Hybrid")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     work_phone: Mapped[str] = mapped_column(String(30), default="")
+    team: Mapped[str] = mapped_column(String(120), default="")
+    seat: Mapped[str] = mapped_column(String(30), default="")  # assigned desk; empty = remote / hot desk
     # RESTRICTED - never served by AskVKnow
     personal_phone: Mapped[str] = mapped_column(String(30), default="")
     date_of_birth: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -61,7 +77,7 @@ class Employee(Base):
     performance_rating: Mapped[str] = mapped_column(String(20), default="")
 
     department: Mapped[Department] = relationship(foreign_keys=[department_id])
-    location: Mapped[Location] = relationship()
+    location: Mapped[Location] = relationship(foreign_keys=[location_id])
     manager: Mapped["Employee | None"] = relationship(remote_side="Employee.id", foreign_keys=[manager_id])
 
 
@@ -111,6 +127,7 @@ class WfhRule(Base):
     __tablename__ = "wfh_rules"
     id: Mapped[int] = mapped_column(primary_key=True)
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True)
+    location_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # branch-specific rule (None = all)
     days_per_week: Mapped[int] = mapped_column(Integer)
     min_tenure_days: Mapped[int] = mapped_column(Integer, default=0)
     allowed_in_probation: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -193,6 +210,10 @@ class KnowledgeSource(Base):
     flagged: Mapped[str] = mapped_column(Text, default="")  # ingestion warnings (e.g. embedded instructions)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Set for documents that come from a synced SharePoint folder (app/sharepoint_sync.py)
+    # Personalised policies: which branches / employment types a document applies to (empty = everyone)
+    applies_to_branches: Mapped[str] = mapped_column(String(300), default="")   # csv of branch codes
+    applies_to_employment: Mapped[str] = mapped_column(String(200), default="")  # csv, e.g. "Full-time,Intern"
+    effective_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     sync_source_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     remote_id: Mapped[str] = mapped_column(String(200), default="")
     remote_etag: Mapped[str] = mapped_column(String(200), default="")
@@ -302,3 +323,35 @@ class Setting(Base):
     __tablename__ = "settings_kv"
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
     value: Mapped[str] = mapped_column(Text)
+
+
+class BranchAdmin(Base):
+    """Which branches a branch administrator (app role AskVKnow.BranchAdmin) may see. Set by super admins only."""
+    __tablename__ = "branch_admins"
+    __table_args__ = (UniqueConstraint("email", "location_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(200), index=True)
+    location_id: Mapped[int] = mapped_column(ForeignKey("locations.id"))
+    created_by: Mapped[str] = mapped_column(String(200), default="")
+
+
+class EmployeeRequest(Base):
+    """Self-service requests (leave, WFH, IT ticket). Created as Draft; only an explicit confirmation submits it."""
+    __tablename__ = "employee_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ref: Mapped[str] = mapped_column(String(20), unique=True)         # LR-1A2B3C / WFH-... / IT-...
+    kind: Mapped[str] = mapped_column(String(20))                    # leave | wfh | it_ticket
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id"), index=True)
+    approver_id: Mapped[int | None] = mapped_column(ForeignKey("employees.id"), nullable=True, index=True)
+    leave_code: Mapped[str] = mapped_column(String(20), default="")
+    start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    days: Mapped[float] = mapped_column(Float, default=0)
+    reason: Mapped[str] = mapped_column(Text, default="")             # PII-masked
+    status: Mapped[str] = mapped_column(String(20), default="Draft")  # Draft | Pending | Approved | Rejected | Cancelled | Open
+    decided_by: Mapped[str] = mapped_column(String(200), default="")
+    decision_note: Mapped[str] = mapped_column(Text, default="")
+    conversation_id: Mapped[str] = mapped_column(String(64), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    employee: Mapped[Employee] = relationship(foreign_keys=[employee_id])

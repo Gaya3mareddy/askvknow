@@ -80,22 +80,31 @@ def _title_from(filename: str) -> str:
 
 
 def _ingest_file(db: Session, p: Principal, filename: str, data: bytes, *, title: str, classification: str,
-                 allowed_roles: str, allowed_departments: str, uri: str, replace: bool) -> KnowledgeSource:
+                 allowed_roles: str, allowed_departments: str, uri: str, replace: bool, applies_to_branches: str = "",
+                 effective_date: str = "") -> KnowledgeSource:
     if len(data) > _max_bytes():
         raise ValueError(f"File is larger than {get_settings().max_upload_mb} MB")
     text = knowledge.extract_text(filename, data)
     existing = db.scalar(select(KnowledgeSource).where(KnowledgeSource.title == title)) if replace else None
+    from datetime import date as _date
+    eff = _date.fromisoformat(effective_date) if re.fullmatch(r"\d{4}-\d{2}-\d{2}", effective_date or "") else None
     if existing is not None:  # same title -> new version of that document, keeps its permissions
-        return knowledge.ingest(db, title=title, text=text, source=existing)
+        src = knowledge.ingest(db, title=title, text=text, source=existing)
+        if eff:
+            src.effective_date = eff
+            db.commit()
+        return src
     return knowledge.ingest(db, title=title, text=text, classification=classification,
                             allowed_roles=allowed_roles, allowed_departments=allowed_departments,
-                            uri=uri or f"kb://upload/{filename}", owner=p.email)
+                            uri=uri or f"kb://upload/{filename}", owner=p.email,
+                            applies_to_branches=applies_to_branches.upper().replace(" ", ""), effective_date=eff)
 
 
 @router.post("/knowledge/upload")
 async def upload_source(file: UploadFile = File(...), title: str = Form(""), classification: str = Form("internal"),
                         allowed_roles: str = Form("employee"), allowed_departments: str = Form(""),
-                        uri: str = Form(""), p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+                        uri: str = Form(""), applies_to_branches: str = Form(""), effective_date: str = Form(""),
+                        p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
     data = await file.read()
     if len(data) > _max_bytes():
         raise HTTPException(413, f"Max {get_settings().max_upload_mb} MB")
@@ -103,7 +112,7 @@ async def upload_source(file: UploadFile = File(...), title: str = Form(""), cla
     try:
         src = _ingest_file(db, p, file.filename or "", data, title=title, classification=classification,
                            allowed_roles=_roles_ok(allowed_roles), allowed_departments=allowed_departments,
-                           uri=uri, replace=False)
+                           uri=uri, replace=False, applies_to_branches=applies_to_branches, effective_date=effective_date)
     except ValueError as exc:
         db.rollback()
         raise HTTPException(422, str(exc)) from exc
@@ -118,7 +127,8 @@ MAX_FILES_PER_BATCH = 20
 @router.post("/knowledge/upload-many")
 async def upload_many(files: list[UploadFile] = File(...), classification: str = Form("internal"),
                       allowed_roles: str = Form("employee"), allowed_departments: str = Form(""),
-                      replace_existing: bool = Form(True), p: Principal = Depends(admin_only),
+                      replace_existing: bool = Form(True), applies_to_branches: str = Form(""),
+                      effective_date: str = Form(""), p: Principal = Depends(admin_only),
                       db: Session = Depends(get_db)):
     """Upload up to 20 files at once. Each file's name becomes its title; a file whose title already exists
     replaces that document (new version) when replace_existing is on. One bad file doesn't stop the rest."""
@@ -134,7 +144,8 @@ async def upload_many(files: list[UploadFile] = File(...), classification: str =
         try:
             src = _ingest_file(db, p, name, data, title=_title_from(name), classification=classification,
                                allowed_roles=roles, allowed_departments=allowed_departments, uri="",
-                               replace=replace_existing)
+                               replace=replace_existing, applies_to_branches=applies_to_branches,
+                               effective_date=effective_date)
             results.append({"file": name, "ok": True, "id": src.id, "title": src.title, "version": src.version,
                             "chunks": len(src.chunks), "flagged": bool(src.flagged)})
         except Exception as exc:  # noqa: BLE001 - report per file
@@ -520,6 +531,67 @@ async def hr_import_upload(kind: str, file: UploadFile = File(...), dry_run: boo
     return out
 
 
+# ------------------------------------------------------------------ branches (super admin)
+class BranchAdminIn(BaseModel):
+    email: str = Field(..., min_length=5, max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    branch_code: str = Field(..., max_length=20)
+
+
+@router.get("/branches")
+def branch_overview(p: Principal = Depends(hr_or_admin), db: Session = Depends(get_db)):
+    from datetime import date as _date, timedelta as _td
+    from sqlalchemy import func as _f
+    from .. import analytics, branches as br
+    from ..models import Attendance, BranchAdmin
+    analytics.ensure_fresh(db)
+    today = _date.today()
+    out = []
+    for b in br.all_branches(db):
+        emp_ids = list(db.scalars(select(Employee.id).where(Employee.location_id == b.id, Employee.is_active.is_(True))))
+        seats = db.scalar(select(_f.count(Employee.id)).where(Employee.location_id == b.id, Employee.is_active.is_(True),
+                                                              Employee.seat != ""))
+        att = db.execute(select(Attendance.status, _f.count()).where(Attendance.employee_id.in_(emp_ids or [-1]),
+                                                                    Attendance.day >= today - _td(days=30))
+                         .group_by(Attendance.status)).all()
+        tot = sum(c for _, c in att) or 1
+        attended = sum(c for st, c in att if st in ("Present", "WFH"))
+        leave_today = db.scalar(select(_f.count()).where(Attendance.employee_id.in_(emp_ids or [-1]), Attendance.day == today,
+                                                         Attendance.status == "Leave"))
+        card = br.branch_card(db, b)
+        card.update({"employees": len(emp_ids), "seating_capacity": b.seating_capacity, "seats_allocated": seats,
+                     "seats_available": max(b.seating_capacity - seats, 0), "attendance_30d": round(attended / tot, 3),
+                     "on_leave_today": leave_today, "spare_laptops": b.spare_laptops,
+                     "admins": [x.email for x in db.scalars(select(BranchAdmin).where(BranchAdmin.location_id == b.id))]})
+        out.append(card)
+    return {"branches": out, "dataset": hr_dataset_label(db)}
+
+
+@router.post("/branch-admins")
+def add_branch_admin(body: BranchAdminIn, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    from ..models import BranchAdmin
+    loc = db.scalar(select(Location).where(Location.code == body.branch_code))
+    if loc is None:
+        raise HTTPException(404, "Unknown branch")
+    email = body.email.lower()
+    if not db.scalar(select(BranchAdmin).where(BranchAdmin.email == email, BranchAdmin.location_id == loc.id)):
+        db.add(BranchAdmin(email=email, location_id=loc.id, created_by=p.email))
+        db.commit()
+    _log(db, p, "branch_admin.add", f"branch:{loc.code}", {"email": email})
+    return {"email": email, "branch": loc.name}
+
+
+@router.delete("/branch-admins")
+def remove_branch_admin(email: str, branch_code: str, p: Principal = Depends(admin_only), db: Session = Depends(get_db)):
+    from ..models import BranchAdmin
+    loc = db.scalar(select(Location).where(Location.code == branch_code))
+    row = db.scalar(select(BranchAdmin).where(BranchAdmin.email == email.lower(), BranchAdmin.location_id == (loc.id if loc else -1)))
+    if row:
+        db.delete(row)
+        db.commit()
+    _log(db, p, "branch_admin.remove", f"branch:{branch_code}", {"email": email})
+    return {"removed": bool(row)}
+
+
 # ------------------------------------------------------------------ usage statistics (dashboard)
 @router.get("/stats")
 def stats(days: int = 30, p: Principal = Depends(hr_or_admin), db: Session = Depends(get_db)):
@@ -565,7 +637,7 @@ def stats(days: int = 30, p: Principal = Depends(hr_or_admin), db: Session = Dep
             "employees": len(db.scalars(select(Employee.id).where(Employee.is_active.is_(True))).all()),
         },
         "per_day": series,
-        "topics": [{"topic": k, "count": v} for k, v in topics.most_common(10)],
+        "topics": [{"topic": k, "count": v} for k, v in topics.most_common(20)],
         "top_questions": [{"question": k, "count": v} for k, v in questions.most_common(10)],
         "unanswered": [{"ticket": e.ticket, "queue": e.queue, "question": e.question, "status": e.status,
                         "created_at": e.created_at.isoformat() if e.created_at else None} for e in esc_rows[:10]],
