@@ -32,10 +32,11 @@ from .models import (Attendance, BranchAdmin, Department, Employee, EmployeeRequ
                      Setting)
 
 MAX_NAMES = 15
-EVERYONE = {"branch_list", "branch_info", "branch_manager", "departments", "branch_holidays", "branch_wfh"}
+EVERYONE = {"branch_contacts", "branch_list", "branch_info", "branch_manager", "departments", "branch_holidays", "branch_wfh"}
 ADMIN_ROLES = {"admin", "super_admin", "hr"}
 
 METRICS = [  # order matters: first match wins
+    ("branch_contacts", r"\b(it|hr|facilities|admin|security|payroll)\b.{0,15}\b(manager|person|contact|desk|head|team|support|people|executive|engineer|in charge)\b|\bwho (handles|looks after)\b.{0,20}\b(it|hr|facilities)\b"),
     ("on_leave_today", r"\b(on|taking|took) leave (today|now)\b|\bleave today\b|\bwho(?:'s| is| are)? (off|out|absent|on leave) today\b|\babsent today\b|\bon leave\b.{0,20}\btoday\b"),
     ("assets", r"\b(spare|available|in[- ]stock|free) laptops?\b|\blaptops? (stock|inventory|in repair)\b|\bit assets?\b|\blaptops? (by|per|across) branch"),
     ("seats", r"\bseats?\b|\bseating\b|\bdesks? (available|free|left)\b|\boccupancy\b|\bcapacity\b"),
@@ -64,7 +65,7 @@ def detect(question: str, has_branch: bool) -> str | None:
     """Which org/branch metric a question asks for. Branch-directory metrics need a branch named in the question."""
     for name, rx in _METRIC_RE:
         if rx.search(question):
-            if name in ("branch_info", "branch_holidays", "branch_wfh", "departments") and not has_branch:
+            if name in ("branch_info", "branch_holidays", "branch_wfh", "departments", "branch_contacts") and not has_branch:
                 continue
             if name == "branch_manager" and not (has_branch or re.search(r"\bbranch(es)?\b", question, re.I)):
                 continue
@@ -229,7 +230,7 @@ def answer(db: Session, p: Principal, question: str, *, metric: str | None = Non
     fn = {"headcount": _headcount, "branch_manager": _managers, "attendance": _attendance, "seats": _seats,
           "on_leave_today": _on_leave, "branch_list": _branch_list, "branch_info": _branch_info,
           "departments": _departments, "new_joiners": _new_joiners, "assets": _assets,
-          "branch_holidays": _branch_holidays, "branch_wfh": _branch_wfh}[metric]
+          "branch_holidays": _branch_holidays, "branch_wfh": _branch_wfh, "branch_contacts": _branch_contacts}[metric]
     if metric in ("attendance", "on_leave_today"):
         ensure_fresh(db)
     res = fn(db, p, scope, targets, match, slots, question)
@@ -486,6 +487,33 @@ def _assets(db, p, scope, locs, match, slots, question) -> Result:
         facts.append({"title": b.name, "value": f"{b.spare_laptops} spare · {c['In repair']} in repair"})
     text = "**Laptops by branch**\n\n" + _table(["Branch", "Spare", "Allocated", "Waiting for collection", "In repair"], table)
     return Result(text, "assets", data={"branches": table}, card={"title": "IT assets", "subtitle": "", "facts": facts})
+
+
+def _branch_contacts(db, p, scope, locs, match, slots, question) -> Result:
+    """HR / IT / facilities people and desks at a branch (directory information, like the Teams people card)."""
+    want = next((k for k, rx in (("IT", r"\bit\b"), ("HR", r"\bhr\b|payroll"), ("Facilities", r"facilities|admin"),
+                                 ("Security", r"security")) if re.search(rx, question, re.I)), None)
+    dept_name = {"IT": "IT", "HR": "Human Resources", "Facilities": "Operations"}.get(want or "")
+    parts, data = [], {}
+    for b in locs[:3]:
+        staff = [e for e in db.scalars(select(Employee).where(Employee.location_id == b.id, Employee.is_active.is_(True)))
+                 if dept_name and e.department and e.department.name == dept_name]
+        lead = None
+        if staff:  # the most senior person reachable: the on-site staff's manager if they sit elsewhere
+            mgr = staff[0].manager
+            lead = mgr if mgr and all(x.id != mgr.id for x in staff) else None
+        desks = [c for c in br.contacts(db, b) if not want or c["category"] == want]
+        lines = [f"- {e.full_name}, {e.designation} ({e.email})" for e in staff[:8]]
+        if lead:
+            lines.append(f"- Reports to: {lead.full_name}, {lead.designation} at {lead.location.name} ({lead.email})")
+        lines += [f"- {c['name']}: {c['email']}" + (f", {c['phone']}" if c["phone"] else "") + (f" ({c['hours']})" if c["hours"] else "")
+                  for c in desks]
+        data[b.name] = {"people": [{"name": e.full_name, "designation": e.designation, "email": e.email} for e in staff[:8]],
+                        "lead": {"name": lead.full_name, "designation": lead.designation, "email": lead.email} if lead else None, "desks": desks}
+        parts.append(f"**{b.name}**" + (f" - {want}" if want else "") + ":\n" + ("\n".join(lines) or "- No one listed"))
+    note = ("\n\nThere is no separate IT manager at this branch; on-site IT staff report to the person shown."
+            if want == "IT" and any(v["lead"] for v in data.values()) else "")
+    return Result("\n\n".join(parts) + note, "branch_contacts", data={"contacts": data})
 
 
 def _dept_in(db: Session, question: str):

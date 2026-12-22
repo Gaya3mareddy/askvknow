@@ -36,7 +36,8 @@ i me my we our you your he she they them their what which who whom how when wher
 should would will shall may might have has had not no yes please tell about any some get""".split())
 
 CLASSIFICATIONS = ["public", "internal", "confidential", "restricted"]
-SUPPORTED_EXTENSIONS = (".md", ".markdown", ".txt", ".docx", ".pdf")
+SUPPORTED_EXTENSIONS = (".md", ".markdown", ".txt", ".docx", ".pdf", ".xlsx", ".xlsm", ".csv")
+MAX_SHEET_ROWS = 5000  # per sheet; larger tables belong in HR data import or a database, not the knowledge base
 
 
 def _stem(w: str) -> str:
@@ -431,6 +432,97 @@ def _pdf_headings(text: str) -> str:
     return "\n\n".join(out)
 
 
+# Columns whose value names a row ("Question", "FullName", "ProjectName", "Topic"...) - used for the row heading.
+_TITLE_COL = re.compile(r"(question|full ?name|employee ?name|^name$|name$|title|topic|subject|issue|course|holiday)", re.I)
+_ID_COL = re.compile(r"(\bid$|\bcode$|\bnumber$|^no$|^ref$)", re.I)
+
+
+def _cell(v) -> str:
+    import datetime as _dt
+    if v is None:
+        return ""
+    if isinstance(v, _dt.datetime):
+        return v.date().isoformat() if (v.hour, v.minute, v.second) == (0, 0, 0) else v.strftime("%Y-%m-%d %H:%M")
+    if isinstance(v, (_dt.date, _dt.time)):
+        return v.isoformat()
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    if isinstance(v, bool):
+        return "Yes" if v else "No"
+    return re.sub(r"\s+", " ", str(v)).strip()
+
+
+def _label(h: str) -> str:
+    """'DateOfJoining' -> 'Date Of Joining', 'leave_type' -> 'Leave Type'."""
+    h = re.sub(r"[_\-]+", " ", h).strip()
+    h = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", h)
+    return re.sub(r"\s+", " ", h)
+
+
+def _table_text(sheet: str, rows) -> str:
+    """One table -> one '## heading' per row with 'Field: value' lines, so every row is its own searchable chunk
+    and an answer can cite e.g. 'FAQ - Where do I collect my laptop?'."""
+    rows = iter(rows)
+    header = None
+    for r in rows:  # first non-empty row is the header
+        vals = [_cell(v) for v in r]
+        if any(vals):
+            header = [_label(v) or f"Column {i + 1}" for i, v in enumerate(vals)]
+            break
+    if not header:
+        return ""
+    title_i = next((i for i, h in enumerate(header) if not _ID_COL.search(h)
+                    and (_TITLE_COL.search(h.replace(" ", "")) or _TITLE_COL.search(h))), None)
+    id_i = next((i for i, h in enumerate(header) if _ID_COL.search(h)), None)
+    out, n = [f"# {sheet}", f"Columns: {', '.join(h for h in header if h)}", ""], 0
+    for r in rows:
+        vals = [_cell(v) for v in r][: len(header)]
+        if not any(vals):
+            continue
+        n += 1
+        if n > MAX_SHEET_ROWS:
+            raise ValueError(f"Sheet '{sheet}' has more than {MAX_SHEET_ROWS} rows - split it into smaller files")
+        parts = [vals[i] for i in (id_i, title_i) if i is not None and i < len(vals) and vals[i]]
+        head = " - ".join(dict.fromkeys(parts)) or f"Row {n}"
+        out.append(f"## {sheet}: {head}"[:200])
+        out.append("\n".join(f"{h}: {v}" for h, v in zip(header, vals) if v and h))
+        out.append("")
+    return "\n".join(out) if n else ""
+
+
+def _xlsx_text(data: bytes, filename: str) -> str:
+    import openpyxl
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"Couldn't open this Excel file: {exc}") from exc
+    try:
+        many = len(wb.worksheets) > 1
+        stem = re.sub(r"\.[^.]+$", "", filename.rsplit("/", 1)[-1]).replace("_", " ").strip()
+        parts = [_table_text(ws.title if many else stem, ws.iter_rows(values_only=True))
+                 for ws in wb.worksheets if getattr(ws, "sheet_state", "visible") == "visible"]
+    finally:
+        wb.close()
+    text = "\n\n".join(p for p in parts if p)
+    if not text.strip():
+        raise ValueError("This spreadsheet has no data rows (the first filled row is used as the column headings)")
+    return text
+
+
+def _csv_text(data: bytes, filename: str) -> str:
+    import csv
+    raw = data.decode("utf-8-sig", errors="replace")
+    try:
+        dialect = csv.Sniffer().sniff(raw[:4096], delimiters=",;\t|")
+    except csv.Error:
+        dialect = csv.excel
+    stem = re.sub(r"\.[^.]+$", "", filename.rsplit("/", 1)[-1]).replace("_", " ").strip()
+    text = _table_text(stem, csv.reader(io.StringIO(raw), dialect))
+    if not text.strip():
+        raise ValueError("This CSV has no data rows (the first row is used as the column headings)")
+    return text
+
+
 def extract_text(filename: str, data: bytes) -> str:
     name = filename.lower()
     if name.endswith((".md", ".txt", ".markdown")):
@@ -439,7 +531,13 @@ def extract_text(filename: str, data: bytes) -> str:
         return _docx_text(data)
     if name.endswith(".pdf"):
         return _pdf_text(data)
-    raise ValueError("Supported formats: .pdf, .docx, .txt, .md")
+    if name.endswith((".xlsx", ".xlsm")):
+        return _xlsx_text(data, filename)
+    if name.endswith(".csv"):
+        return _csv_text(data, filename)
+    if name.endswith(".xls"):
+        raise ValueError("Old .xls files aren't supported - open it in Excel and Save As .xlsx")
+    raise ValueError("Supported formats: .pdf, .docx, .xlsx, .csv, .txt, .md")
 
 
 def load_with_chunks(db: Session, source_id: int) -> KnowledgeSource | None:

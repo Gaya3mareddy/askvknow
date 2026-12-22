@@ -385,3 +385,28 @@ def test_pdf_titles_become_sections():
                     "How to refer\nSubmit the candidate CV through the Referrals tab in the careers portal."])
     sections = [s for s, _ in knowledge.chunk_markdown(knowledge.extract_text("r.pdf", pdf))]
     assert "Purpose" in sections and "How to refer" in sections
+
+
+def test_excel_and_csv_knowledge_rows_become_sections():
+    import io
+    import openpyxl
+    from app import knowledge
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["FAQID", "Question", "Answer"])
+    ws.append(["F001", "Where do I collect my laptop?", "At the 2nd floor IT desk."])
+    ws.append([None, None, None])
+    ws.append(["F002", "How do I reset my password?", "Use Forgot password."])
+    buf = io.BytesIO()
+    wb.save(buf)
+    text = knowledge.extract_text("FAQ.xlsx", buf.getvalue())
+    secs = [s for s, _ in knowledge.chunk_markdown(text)]
+    assert "FAQ: Where do I collect my laptop?" in secs
+    assert "FAQ: How do I reset my password?" in secs
+    csv_text = knowledge.extract_text("Holidays.csv", b"HolidayID,HolidayName,Date\nH1,Christmas,2026-12-25\n")
+    assert "## Holidays: H1 - Christmas" in csv_text and "Date: 2026-12-25" in csv_text
+    import pytest
+    with pytest.raises(ValueError):
+        knowledge.extract_text("old.xls", b"x")
+    with pytest.raises(ValueError):
+        knowledge.extract_text("empty.csv", b"A,B\n")

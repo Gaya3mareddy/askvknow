@@ -269,7 +269,7 @@ async function sync() {
   $("#view").innerHTML = `
   ${d.configured ? "" : `<div class="banner">SharePoint sync needs <b>ENTRA_API_CLIENT_SECRET</b> on Render and the Microsoft Graph application permission <b>Sites.Read.All</b> (admin consent). See DEPLOY.md section 9B.</div>`}
   ${d.schedule_token_set ? "" : `<div class="banner">Nightly schedule not set up yet: add <b>SYNC_TOKEN</b> on Render and a cron-job.org job (DEPLOY.md 9B). "Sync now" works without it.</div>`}
-  <div class="card"><h2>Connect SharePoint</h2><p class="sub">A <b>document folder</b> keeps every PDF/Word/text file in it up to date in AskVKnow (new files added, changed files re-read, deleted files switched off). An <b>HR file</b> is one Excel/CSV that HR maintains; it is re-imported whenever it changes, with the same checks as a manual import.</p>
+  <div class="card"><h2>Connect SharePoint</h2><p class="sub">A <b>document folder</b> keeps every PDF/Word/Excel/text file in it up to date in AskVKnow (new files added, changed files re-read, deleted files switched off). An <b>HR file</b> is one Excel/CSV that HR maintains; it is re-imported whenever it changes, with the same checks as a manual import.</p>
     <div class="row"><div><label>Name</label><input id="s_name" placeholder="HR policies"></div>
       <div><label>Type</label><select id="s_kind">${Object.entries(KIND_NAMES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div></div>
     <div class="row"><div style="grid-column:1/-1"><label>SharePoint link (folder for documents, file for HR data)</label><input id="s_url" placeholder="https://yourtenant.sharepoint.com/sites/HR/Shared Documents/Policies"></div></div>
@@ -320,8 +320,8 @@ async function kb() {
     ? `<span class="chip">on</span> ${esc(idx.provider)} · ${idx.chunks_with_vectors} of ${idx.chunks} sections indexed`
     : `<span class="chip">off</span> keyword search with HR synonyms. Set EMBEDDING_PROVIDER and an API key on Render to search by meaning.`;
   $("#view").innerHTML = `
-  <div class="card"><h2>Add approved documents</h2><p class="sub">Upload PDF, Word (.docx), .txt or .md, up to 20 files at a time. Each file's name becomes its title, and a file with the same name as an existing document replaces it as a new version. Embedded instructions to the AI are stripped and PII is masked at ingestion. Scanned PDFs (images only) need OCR first.</p>
-    <div class="row"><div><label>Files</label><input type="file" id="k_file" multiple accept=".pdf,.docx,.txt,.md,.markdown"></div>
+  <div class="card"><h2>Add approved documents</h2><p class="sub">Upload PDF, Word (.docx), Excel (.xlsx), .csv, .txt or .md, up to 20 files at a time. Each file's name becomes its title, and a file with the same name as an existing document replaces it as a new version. Embedded instructions to the AI are stripped and PII is masked at ingestion. Scanned PDFs (images only) need OCR first. In Excel files the first filled row must be the column headings; each row becomes its own searchable entry.</p>
+    <div class="row"><div><label>Files</label><input type="file" id="k_file" multiple accept=".pdf,.docx,.xlsx,.xlsm,.csv,.txt,.md,.markdown"></div>
       <div><label>Title (single file only, optional)</label><input id="k_title"></div>
       <div><label>Source link (single file, for citations)</label><input id="k_uri"></div></div>
     <div class="row">

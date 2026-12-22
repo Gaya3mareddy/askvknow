@@ -390,7 +390,7 @@ def ask(db: Session, p: Principal, question: str, conversation_id: str | None = 
     # 4. intent (+ follow-up) ---------------------------------------------------------------
     intent = classify(question)
     slots: dict = {}
-    if intent is None or FOLLOW_UP.match(question):
+    if (intent is None and len(question.split()) <= 4) or FOLLOW_UP.match(question):
         last = db.scalar(select(ConversationTurn).where(ConversationTurn.conversation_id == conv,
                                                          ConversationTurn.employee_id == me.id)
                          .order_by(ConversationTurn.id.desc()).limit(1))
