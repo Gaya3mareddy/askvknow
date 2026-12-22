@@ -104,7 +104,7 @@ def test_employee_gets_answer_in_teams(client, fake):
     reply = fake.replies[-1]
     assert reply["url"].startswith(SERVICE.rstrip("/") + "/v3/conversations/a:conv-")
     assert reply["headers"]["Authorization"] == "Bearer bot-token"
-    assert "Vikram Iyer" in fake.last and bot.SYNTHETIC_NOTE in fake.last and "Sources:" in fake.last
+    assert "Vikram Iyer" in fake.last and bot.SYNTHETIC_NOTE not in fake.last and "Sources:" in fake.last
 
 
 def test_follow_up_uses_the_teams_conversation(client, fake):

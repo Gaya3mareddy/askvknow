@@ -126,7 +126,7 @@ def build(intent: str, data: dict, *, citations: list | None = None, escalation:
     elif d.get("excerpts") or citations:
         title = "Sources"
         subtitle = "From approved company documents"
-        facts = [_f(f"[{c.get('id')}]", f"{c.get('title')}" + (f" - {c['section']}" if c.get("section") else "")
+        facts = [_f(str(c.get("title") or "Document"), (c.get("section") or "")
                     + (f" (effective {c['effective']})" if c.get("effective") else ""))
                  for c in (citations or [])]
     if len(facts) > MAX_FACTS:

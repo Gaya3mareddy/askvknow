@@ -1,5 +1,4 @@
 """HR data service (stands in for an HRMS until one exists).
-
 Every function takes the caller's Principal and the target employee, runs
 rbac.authorize() FIRST, and only then queries. Returned dicts contain only
 whitelisted fields - restricted columns are never read into a response.
@@ -9,6 +8,8 @@ Copilot/Teams packages) reads the database tables directly, so swapping the data
 source doesn't change the agent. See README "Data sources".
 """
 from __future__ import annotations
+
+import os
 
 from datetime import date, timedelta
 
@@ -47,6 +48,8 @@ def today() -> date:
 
 def dataset_label(db: Session) -> str:
     """'SYNTHETIC TEST DATA - ...' while the seeded dataset is in use; empty once a real source replaces it."""
+    if os.getenv("SHOW_DEMO_LABEL", "false").strip().lower() not in ("1", "true", "yes", "on"):
+        return ""  # demo note hidden in answers (set SHOW_DEMO_LABEL=true on Render to show it again)
     row = db.get(Setting, "dataset")
     return row.value if row else ""
 

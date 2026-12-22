@@ -207,7 +207,7 @@ def test_manager_and_holiday_cards(ask):
 
 def test_policy_and_blocked_cards(ask):
     p = ask(ANANYA, "What is the per diem for business travel?")["card"]
-    assert p["title"] == "Sources" and p["facts"][0]["title"] == "[1]"
+    assert p["title"] == "Sources" and not p["facts"][0]["title"].startswith("[")
     b = ask(ANANYA, "What is Vikram's salary?")
     assert b["blocked"] and b["card"]["title"] == "Not available"
     assert "salary" not in json.dumps(b["card"]).lower() or "Vikram" not in json.dumps(b["card"])

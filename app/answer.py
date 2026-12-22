@@ -616,16 +616,16 @@ def _rag(db: Session, p: Principal, me: Employee, intent: str, question: str, la
     text = llm.summarise(question, excerpts, lang)
     if text is None:  # extractive answer: the best sections in full, so Copilot can write a complete reply
         top = hits[0]
-        text = f"From **{top.source.title}** - {top.chunk.section}:\n\n{excerpts[0]} [1]"
+        text = f"From **{top.source.title}** - {top.chunk.section}:\n\n{excerpts[0]}"
         shown, budget = 1, 2400 - len(excerpts[0])
         for i, h in enumerate(hits[1:], 2):
             close = h.rank >= 0.6 * top.rank
             if close and len(excerpts[i - 1]) <= budget:
-                text += f"\n\nAlso from **{h.source.title}** - {h.chunk.section}:\n\n{excerpts[i - 1]} [{i}]"
+                text += f"\n\nAlso from **{h.source.title}** - {h.chunk.section}:\n\n{excerpts[i - 1]}"
                 budget -= len(excerpts[i - 1])
                 shown = i
         if len(hits) > shown:
-            text += "\n\nRelated: " + "; ".join(f"{c['title']} - {c['section']} [{c['id']}]" for c in cits[shown:])
+            text += "\n\nRelated: " + "; ".join(f"{c['title']} - {c['section']}" for c in cits[shown:])
     data: dict = {"excerpts": [{"id": i + 1, "title": h.source.title, "section": h.chunk.section, "text": e}
                                for i, (h, e) in enumerate(zip(hits, excerpts))],
                   "search": "smart" if any(h.similarity for h in hits) else "keyword"}

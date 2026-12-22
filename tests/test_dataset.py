@@ -106,11 +106,14 @@ def test_old_twenty_person_database_is_topped_up(monkeypatch, tmp_path):
 
 
 # ------------------------------------------------------------------ labelling
-def test_responses_are_labelled_synthetic(client, ask):
+def test_responses_are_labelled_synthetic(client, ask, monkeypatch):
+    monkeypatch.setenv("SHOW_DEMO_LABEL", "true")
     a = ask(ANANYA, "Who is my manager?")
     assert a["dataset"].startswith("SYNTHETIC TEST DATA")
     for path in ("/api/v1/me/leave", "/api/v1/me/laptop", "/api/v1/me/holidays", "/api/v1/me/contacts"):
         assert client.get(path, headers=auth(ANANYA)).json()["dataset"].startswith("SYNTHETIC"), path
+    monkeypatch.setenv("SHOW_DEMO_LABEL", "false")
+    assert ask(ANANYA, "Who is my manager?")["dataset"] == ""
 
 
 # ------------------------------------------------------------------ new managers and roles
