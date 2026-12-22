@@ -5,6 +5,8 @@ always the signed-in user from the validated Entra token.
 """
 from __future__ import annotations
 
+import os
+
 import time
 from collections import defaultdict, deque
 
@@ -46,7 +48,14 @@ class AskIn(BaseModel):
 
 @router.post("/ask", summary="Ask a question", operation_id="askVKnow")
 def ask_endpoint(body: AskIn, p: Principal = Depends(rate_limited), db: Session = Depends(get_db)):
-    return ask(db, p, body.question, body.conversation_id, body.locale).to_dict()
+    out = ask(db, p, body.question, body.conversation_id, body.locale).to_dict()
+    if os.getenv("SHOW_SOURCES", "false").strip().lower() not in ("1", "true", "yes", "on"):
+        # Copilot turns a citations list into "[1]" markers and a "Sources:" line; the card still names the document.
+        out["citations"] = []
+        for e in (out.get("data") or {}).get("excerpts") or []:
+            if isinstance(e, dict):
+                e.pop("id", None)
+    return out
 
 
 def _personal(db: Session, p: Principal, resource: str, fn, *args):

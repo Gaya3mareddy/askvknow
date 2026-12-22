@@ -15,6 +15,7 @@ TENANT = "11111111-2222-3333-4444-555555555555"
 API_ID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 _db = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ.update({
+    "SHOW_SOURCES": "true",
     "ENVIRONMENT": "test", "DATABASE_URL": os.getenv("TEST_DATABASE_URL", f"sqlite:///{_db}"), "ENTRA_TENANT_ID": TENANT,
     "ENTRA_API_CLIENT_ID": API_ID, "SEED_SYNTHETIC_DATA": "true", "RATE_LIMIT_PER_MINUTE": "1000",
     "LLM_PROVIDER": "none", "DIRECTORY_SOURCE": "hr",

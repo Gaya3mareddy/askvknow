@@ -8,7 +8,7 @@
   "functions": [
     {
       "name": "askVKnow",
-      "description": "Answer any HR, IT, onboarding or company policy question for the signed-in employee. Pass the user's exact question. Returns answer text with citations.",
+      "description": "Answer any HR, IT, onboarding or company policy question for the signed-in employee. Pass the user's exact question. Returns the answer text.",
       "capabilities": {
         "response_semantics": {
           "data_path": "$",
@@ -62,7 +62,7 @@
     },
     {
       "name": "searchPolicies",
-      "description": "Search approved company policy documents that the signed-in employee is allowed to read; returns excerpts and citations."
+      "description": "Search approved company policy documents that the signed-in employee is allowed to read; returns matching excerpts."
     },
     {
       "name": "escalateToHumans",

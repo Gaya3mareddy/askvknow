@@ -410,3 +410,12 @@ def test_excel_and_csv_knowledge_rows_become_sections():
         knowledge.extract_text("old.xls", b"x")
     with pytest.raises(ValueError):
         knowledge.extract_text("empty.csv", b"A,B\n")
+
+
+def test_copilot_answers_have_no_citation_numbers_by_default(ask, monkeypatch):
+    from tests.conftest import ANANYA
+    monkeypatch.setenv("SHOW_SOURCES", "false")
+    a = ask(ANANYA, "What is the WFH policy?")
+    assert a["citations"] == [] and "[1]" not in a["answer"]
+    assert all("id" not in e for e in a["data"].get("excerpts") or [])
+    assert a["card"]["title"] == "Sources" and a["card"]["facts"]  # the card still names the document
