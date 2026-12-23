@@ -6,6 +6,7 @@ always the signed-in user from the validated Entra token.
 from __future__ import annotations
 
 import os
+import re
 
 import time
 from collections import defaultdict, deque
@@ -54,7 +55,12 @@ def ask_endpoint(body: AskIn, p: Principal = Depends(rate_limited), db: Session 
         out["citations"] = []
         for e in (out.get("data") or {}).get("excerpts") or []:
             if isinstance(e, dict):
-                e.pop("id", None)
+                for k in ("id", "title", "section"):
+                    e.pop(k, None)
+        text = out.get("answer") or ""
+        text = re.sub(r"(?m)^(?:Also from|From) \*\*[^*\n]+\*\*(?: - [^\n]*)?:[ \t]*\n*", "", text)
+        text = re.sub(r"(?m)^\s*(?:Related|Sources?):[^\n]*\n?", "", text)
+        out["answer"] = re.sub(r"\n{3,}", "\n\n", text).strip()
     return out
 
 

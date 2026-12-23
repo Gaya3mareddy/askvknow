@@ -417,5 +417,9 @@ def test_copilot_answers_have_no_citation_numbers_by_default(ask, monkeypatch):
     monkeypatch.setenv("SHOW_SOURCES", "false")
     a = ask(ANANYA, "What is the WFH policy?")
     assert a["citations"] == [] and "[1]" not in a["answer"]
+    assert "From **" not in a["answer"] and "Source" not in a["answer"] and a["answer"]
+    assert all("title" not in e and "section" not in e for e in a["data"].get("excerpts") or [])
     assert all("id" not in e for e in a["data"].get("excerpts") or [])
     assert a["card"]["title"] == "Sources" and a["card"]["facts"]  # the card still names the document
+    lv = ask(ANANYA, "Am I eligible for earned leave?")
+    assert "Source" not in lv["answer"] and lv["citations"] == []
