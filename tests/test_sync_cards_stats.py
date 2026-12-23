@@ -213,11 +213,10 @@ def test_policy_and_blocked_cards(ask):
     assert "salary" not in json.dumps(b["card"]).lower() or "Vikram" not in json.dumps(b["card"])
 
 
-def test_card_template_in_plugin():
+def test_no_card_box_under_copilot_answers():
     plugin = json.loads((PKG / "ai-plugin.json").read_text(encoding="utf-8"))
     f = next(x for x in plugin["functions"] if x["name"] == "askVKnow")
-    tpl = f["capabilities"]["response_semantics"]["static_template"]
-    assert tpl["type"] == "AdaptiveCard" and "${card.title}" in json.dumps(tpl)
+    assert "response_semantics" not in (f.get("capabilities") or {})  # answers show as plain text only
     ver = json.loads((PKG / "manifest.json").read_text(encoding="utf-8"))["version"]
     assert tuple(map(int, ver.split("."))) >= (1, 0, 2)
 
