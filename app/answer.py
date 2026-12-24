@@ -17,10 +17,10 @@ import uuid
 from dataclasses import dataclass, field
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import analytics, audit, graph, hr_service as hr, knowledge, llm, requests_svc as rq, scope_guard
+from . import analytics, audit, graph, hr_service as hr, knowledge, llm, render, requests_svc as rq, scope_guard
 from .auth import Principal
 from .config import get_settings
 from .gateway import (SENSITIVE_FIELD_TERMS, TEAM_DATA_TERMS, detect_injection, detect_pii, mask_pii,
@@ -46,6 +46,7 @@ class Answer:
     user: dict = field(default_factory=dict)  # who is asking (from Entra + HR record), for personal replies
     action: dict | None = None  # a draft that needs the user's explicit confirmation
     card_override: dict | None = None
+    plain: str = ""  # plain-text fallback of `answer` for channels that don't render markdown
 
     def to_dict(self) -> dict:
         from . import cards
@@ -92,6 +93,8 @@ def _sensitive(question: str) -> bool:
     return bool(SENSITIVE_FIELD_TERMS.search(_POLICY_MONEY.sub(" ", question)))
 
 
+HELP_RE = re.compile(r"^\s*(what can (you|wellb) (do|help( me)? with)|what do you do|how can you help( me)?|help|help me|"
+                     r"what are your (features|capabilities)|what can i ask( you)?)\s*[?.!]*\s*$", re.I)
 FOLLOW_UP = re.compile(r"^\s*(and|what about|how about|also|then|aur|और|మరి)\b", re.I)
 
 
@@ -203,18 +206,37 @@ def ask(db: Session, p: Principal, question: str, conversation_id: str | None = 
     conv = conversation_id or uuid.uuid4().hex
     masked_q, pii_kinds = mask_pii(question)
     base = dict(language=lang, conversation_id=conv, correlation_id=corr)
+    view = {"mode": render.mode_of(question)}
+    if view["mode"] != "standard" and not render.MORE_RE.match(question):
+        question = render.strip_mode_words(question) or question  # "explain X in detail" -> search for X
+
+    # "more" / "show everything": re-run the previous question (through every check again) in detailed mode
+    if render.MORE_RE.match(question):
+        prev = db.scalar(select(ConversationTurn).where(ConversationTurn.conversation_id == conv,
+                                                         ConversationTurn.employee_id == me.id)
+                         .order_by(ConversationTurn.id.desc()).limit(1)) if conversation_id else None
+        if prev and prev.intent not in _NO_REPLAY and not prev.intent.startswith("request"):
+            question, masked_q, pii_kinds = prev.question, prev.question, []
+        else:
+            view["mode"] = "standard"
+            return _finish_simple(db, p, me, Answer(
+                "Tell me what you'd like more detail on, for example *my leave balance* or *the WFH policy*.",
+                "clarify", suggestions=["How many leaves do I have?", "What is the WFH policy?"], **base), masked_q, corr)
 
     def finish(ans: Answer, decision: str = "allow", reason: str = "", resource: str = "") -> Answer:
         ans.dataset = hr.dataset_label(db)
         ans.user = _user_context(db, p, me)
+        _present(ans, question, view["mode"])
         allow_e, allow_p = _allow_lists(ans.data, {"email": me.email})
         ans.answer, leaked = mask_pii(ans.answer, allow_e, allow_p)
         ans.data = json.loads(mask_pii(json.dumps(ans.data, ensure_ascii=False), allow_e, allow_p)[0])
         if pii_kinds and not ans.blocked:
             ans.answer += ("\n\n_Note: your message contained sensitive details (" + ", ".join(pii_kinds) +
                            "). I've masked them in our records - please avoid sharing them in chat._")
+        ans.plain = render.plain(ans.answer)
+        turn_slots = dict(ans.data.get("_slots", {}), _h=ans.plain.split("\n", 1)[0][:160])
         db.add(ConversationTurn(conversation_id=conv, employee_id=me.id, question=masked_q, intent=ans.intent,
-                                slots=json.dumps(ans.data.get("_slots", {}))))
+                                slots=json.dumps(turn_slots)))
         ans.data.pop("_slots", None)
         db.commit()
         audit.record(db, action="askvknow.ask", decision=decision, principal=p, resource=resource or ans.intent,
@@ -295,6 +317,15 @@ def ask(db: Session, p: Principal, question: str, conversation_id: str | None = 
         ans.action = {"type": "confirm_request", "request_ref": r.ref, "operation": "submitRequest",
                       "summary": f"{d['type']} {d['start'] or ''}".strip()}
         return finish(ans, resource=r.ref)
+
+    # 2c''. what can you do?
+    if HELP_RE.search(question):
+        return finish(Answer("", "help", **base))
+
+    # 2c'. conversation-to-report
+    if render.REPORT_RE.search(question):
+        return finish(Answer("", "report", data={"turns": _conversation_turns(db, me, conv) if conversation_id else []},
+                             **base))
 
     # 2d. daily briefing
     if re.search(r"\b(brief me|briefing|my day|what'?s (new|up|on) (today|for me)|today'?s (summary|update)|daily (summary|update))\b", question, re.I):
@@ -385,7 +416,8 @@ def ask(db: Session, p: Principal, question: str, conversation_id: str | None = 
             else _queue_contact(db, me, "HR")
         return finish(Answer("For your security I don't show salary, bank, tax-ID or other personal records in chat. "
                              f"Please use the HR self-service portal (payslips and tax documents) or contact {contact}.",
-                             "sensitive_self", **base), reason="self sensitive data redirected")
+                             "sensitive_self", data={"contact": {"email": contact}}, **base),
+                      reason="self sensitive data redirected")
 
     # 4. intent (+ follow-up) ---------------------------------------------------------------
     intent = classify(question)
@@ -436,7 +468,7 @@ def _execute(db: Session, p: Principal, me: Employee, intent: str, question: str
     hr_src = {"title": "HR data service", "section": "", "uri": "hr://employee/me", "classification": "internal"}
 
     if intent == "greeting":
-        return Answer(t("greeting", lang, first=first), intent, suggestions=[
+        return Answer(t("greeting", lang, first=first), intent, data={"_nudges": _nudges(db, p, me)}, suggestions=[
             "Who is my manager?", "How many leaves do I have?", "Where do I collect my laptop?"], **base)
 
     if intent in ("manager", "team", "direct_reports"):
@@ -486,7 +518,8 @@ def _execute(db: Session, p: Principal, me: Employee, intent: str, question: str
                    if r["code"] in elig and not elig[r["code"]]["eligible"]]
         if blocked:
             txt += "\n\nNot usable yet: " + ", ".join(blocked) + ". Balances are pro-rated in your joining year."
-        return Answer(txt, intent, citations=[dict(hr_src, id=1, section="Leave balances")], data={"leave": rows},
+        return Answer(txt, intent, citations=[dict(hr_src, id=1, section="Leave balances")],
+                      data={"leave": rows, "_not_usable": blocked, "_usable_total": total},
                       suggestions=["Am I eligible for earned leave?", "What's the leave policy?"], **base)
 
     if intent == "leave_eligibility":
@@ -594,7 +627,8 @@ def _execute(db: Session, p: Principal, me: Employee, intent: str, question: str
         queue = "IT" if re.search(r"\b(it|laptop|vpn|password|access|software|email)\b", question, re.I) else "HR"
         esc = create_escalation(db, p, question, queue)
         return Answer(t("escalated", lang, ticket=esc.ticket, queue=queue, contact=_queue_contact(db, me, queue)),
-                      "escalated", escalation={"ticket": esc.ticket, "queue": queue}, **base)
+                      "escalated", escalation={"ticket": esc.ticket, "queue": queue},
+                      data={"contact": {"email": _queue_contact(db, me, queue)}}, **base)
 
     # policy / benefits / it_support / fallback -> secure RAG
     return _rag(db, p, me, intent, question, lang, base)
@@ -610,7 +644,8 @@ def _rag(db: Session, p: Principal, me: Employee, intent: str, question: str, la
         queue = "IT" if intent == "it_support" else "HR"
         esc = create_escalation(db, p, question, queue)
         return Answer(t("escalated", lang, ticket=esc.ticket, queue=queue, contact=_queue_contact(db, me, queue)),
-                      "escalated", escalation={"ticket": esc.ticket, "queue": queue}, **base)
+                      "escalated", escalation={"ticket": esc.ticket, "queue": queue},
+                      data={"contact": {"email": _queue_contact(db, me, queue)}}, **base)
     cits = [knowledge.citation(h, i + 1) for i, h in enumerate(hits)]
     excerpts = [h.chunk.text.strip() for h in hits]
     text = llm.summarise(question, excerpts, lang)
@@ -643,6 +678,7 @@ def _user_context(db: Session, p: Principal, me: Employee) -> dict:
             "department": me.department.name if me.department else "", "branch": me.location.name if me.location else "",
             "city": me.location.city if me.location else "", "team": me.team or "",
             "manager": mgr.full_name if mgr else "", "roles": roles,
+            "has_reports": bool(db.scalar(select(func.count()).select_from(Employee).where(Employee.manager_id == me.id))),
             "new_joiner": (hr.today() - me.join_date).days <= 30}
 
 
@@ -709,3 +745,70 @@ def _briefing(db: Session, p: Principal, me: Employee, base: dict) -> Answer:
     txt = f"Good {'morning' if _dt.now().hour < 12 else 'day'}, {first}! Here's your briefing:\n" + \
         "\n".join(f"- {x}" for x in lines)
     return Answer(txt, "briefing", data=data, suggestions=["Show my pending approvals", "Apply casual leave tomorrow"], **base)
+
+
+# ----------------------------------------------------------------------------- presentation
+_NO_REPLAY = {"blocked", "restricted", "denied", "escalated", "sensitive_self", "out_of_scope", "clarify", "ack"}
+
+_TOPIC = {"leave_balance": "leave", "leave_eligibility": "leave", "team_leave": "leave", "holidays": "holidays",
+          "manager": "people", "team": "people", "direct_reports": "people", "directory_lookup": "people",
+          "profile": "my profile", "policy": "policies", "benefits": "benefits", "wfh": "WFH", "it_support": "IT help",
+          "laptop": "IT help", "contacts": "contacts", "onboarding": "onboarding", "training": "training",
+          "approvals": "approvals", "my_requests": "requests", "org_stats": "branch analytics", "attendance": "attendance",
+          "office": "office", "briefing": "briefing", "probation": "probation"}
+
+
+def _present(ans: Answer, question: str, mode: str) -> None:
+    """Hand the authorised result to the Adaptive Response Design Engine (presentation only)."""
+    ctx = render.Ctx(question=question, mode=mode, lang=ans.language, user=ans.user, original=ans.answer)
+    ans.answer, ans.suggestions = render.render(ans.intent, ans.data, ctx, escalation=ans.escalation, blocked=ans.blocked)
+    for k in [k for k in ans.data if k.startswith("_") and k != "_slots"]:
+        ans.data.pop(k, None)
+
+
+def _finish_simple(db: Session, p: Principal, me: Employee, ans: Answer, masked_q: str, corr: str) -> Answer:
+    ans.user = _user_context(db, p, me)
+    ans.dataset = hr.dataset_label(db)
+    ans.plain = render.plain(ans.answer)
+    audit.record(db, action="askvknow.ask", decision="allow", principal=p, resource=ans.intent, reason="",
+                 correlation_id=corr, detail={"question": masked_q, "intent": ans.intent})
+    return ans
+
+
+def _conversation_turns(db: Session, me: Employee, conv: str) -> list[dict]:
+    rows = db.scalars(select(ConversationTurn).where(ConversationTurn.conversation_id == conv,
+                                                     ConversationTurn.employee_id == me.id)
+                      .order_by(ConversationTurn.id)).all()
+    out = []
+    for r in rows:
+        if r.intent == "report":
+            continue
+        try:
+            head = json.loads(r.slots or "{}").get("_h", "")
+        except ValueError:
+            head = ""
+        out.append({"q": r.question[:90], "a": head, "topic": _TOPIC.get(r.intent, "")})
+    return out[-25:]
+
+
+def _nudges(db: Session, p: Principal, me: Employee) -> list[str]:
+    """One or two things worth knowing right now, for the personalised greeting."""
+    out = []
+    try:
+        n = len(rq.pending_for_approver(db, p))
+        if n:
+            out.append(f"**{n}** request{'s' if n != 1 else ''} waiting for your approval")
+        hol = hr.get_holidays(db, me, limit=1)
+        if hol:
+            from datetime import date as _d
+            days = (_d.fromisoformat(hol[0]["date"]) - hr.today()).days
+            if 0 <= days <= 7:
+                out.append(f"**{hol[0]['name']}** is " + ("today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days"))
+        if (hr.today() - me.join_date).days <= 30:
+            ob = hr.get_onboarding(db, p, me)
+            pending = [t for t in ob["tasks"] if t["status"] != "Done"]
+            if pending:
+                out.append(f"Next onboarding step: **{pending[0]['title']}**")
+    except Exception:  # nudges are optional; never fail a greeting
+        pass
+    return out[:2]

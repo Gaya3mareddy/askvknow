@@ -133,7 +133,7 @@ def test_new_department_head_is_a_manager_of_their_team(client, ask):
 # ------------------------------------------------------------------ laptops
 def test_new_joiner_laptop_ready_for_collection(ask):
     a = ask(ANANYA, "Where should I collect my laptop?")
-    assert "IT Asset Desk" in a["answer"] and "ready for you to collect" in a["answer"]
+    assert "IT Asset Desk" in a["answer"] and "ready to collect" in a["answer"]
     assert a["data"]["laptop"]["asset_tag"] == "NW-LT-1004"
 
 

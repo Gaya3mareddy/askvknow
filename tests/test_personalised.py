@@ -29,7 +29,7 @@ def test_how_many_leaves_matches_hr_data(ask):
                                                      LeaveBalance.leave_code.in_(["CL", "SL"]))).all()
         total = round(sum(r.entitled - r.used - r.pending for r in rows), 1)
     # earned leave isn't usable in probation, so it's excluded from the usable total and explained
-    assert f"**{total:g}**" in a["answer"]
+    assert f"You have {total:g} day" in a["answer"]
     assert "Not usable yet: Earned Leave" in a["answer"]
 
 
@@ -58,7 +58,8 @@ def test_holidays_attendance_onboarding_training_probation(ask):
     assert ask(ANANYA, "What is the next holiday?")["intent"] == "holidays"
     assert ask(ANANYA, "Show my attendance")["intent"] == "attendance"
     ob = ask(ANANYA, "What is my onboarding checklist?")
-    assert "Collect your laptop" in ob["answer"]
+    assert "onboarding steps done" in ob["answer"] and "Up next:" in ob["answer"]
+    assert any(t["title"] == "Collect your laptop" for t in ob["data"]["tasks"])
     assert "Information Security" in ask(ANANYA, "What trainings are due?")["answer"]
     assert "probation" in ask(ANANYA, "When does my probation end?")["answer"].lower()
 

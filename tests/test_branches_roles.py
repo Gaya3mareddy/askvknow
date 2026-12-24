@@ -220,7 +220,7 @@ def test_leave_request_draft_confirm_approve(client, ask):
     assert q(ask, ANANYA, f"approve {ref}")["blocked"]
     assert q(ask, RAHUL, f"approve {ref}")["blocked"]
     c = q(ask, VIKRAM, f"approve {ref}")
-    assert c["intent"] == "request_decided" and "Approved" in c["answer"]
+    assert c["intent"] == "request_decided" and "approved" in c["answer"].lower()
     with SessionLocal() as db:
         bal = db.scalar(select(LeaveBalance).where(LeaveBalance.employee_id == rahul.id, LeaveBalance.leave_code == "CL",
                                                    LeaveBalance.year == day.year))
@@ -273,7 +273,7 @@ def test_user_context_comes_from_identity(ask):
 
 def test_briefing(ask):
     a = q(ask, VIKRAM, "brief me")
-    assert a["intent"] == "briefing" and a["answer"].startswith("Good") and "Vikram" in a["answer"]
+    assert a["intent"] == "briefing" and a["answer"].lstrip("*").startswith("Good") and "Vikram" in a["answer"]
     assert "waiting for your approval" in a["answer"]
 
 
@@ -319,4 +319,4 @@ def test_copilot_package_has_actions_with_confirmation():
     assert "operationId: submitRequest" in spec and "operationId: decideRequest" in spec
     agent = json.loads((PKG / "declarativeAgent.json").read_text(encoding="utf-8"))
     assert "EVERY user message" in agent["instructions"] and len(agent["instructions"]) < 8000
-    assert json.loads((PKG / "manifest.json").read_text(encoding="utf-8"))["version"] == "1.0.8"
+    assert json.loads((PKG / "manifest.json").read_text(encoding="utf-8"))["version"] == "1.0.9"

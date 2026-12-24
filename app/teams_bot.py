@@ -244,8 +244,24 @@ def clean_text(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()[:2000]
 
 
+def _teams_blocks(md: str) -> str:
+    """Teams bot messages render markdown but not tables, and need blank lines between lines.
+    Tables become "label: value" bullets; list items stay one per line."""
+    from .render import plain
+    out = []
+    for block in re.split(r"\n\s*\n", md or ""):
+        lines = block.splitlines()
+        if lines and all(l.strip().startswith("|") for l in lines):
+            out.append(plain(block))
+        elif lines and all(re.match(r"\s*([-*]|\d+\.)\s", l) for l in lines):
+            out.append("\n".join(lines))
+        else:
+            out.append("\n\n".join(lines))
+    return "\n\n".join(out)
+
+
 def format_answer(ans: dict) -> str:
-    text = re.sub(r"\n{3,}", "\n\n", ans.get("answer", "").replace("\n", "\n\n"))
+    text = re.sub(r"\n{3,}", "\n\n", _teams_blocks(ans.get("answer", "")))
     cites = [c.get("title", "") + (f" - {c['section']}" if c.get("section") else "") for c in ans.get("citations") or []]
     if cites:
         text += "\n\n_Sources: " + "; ".join(dict.fromkeys(c for c in cites if c)) + "_"
