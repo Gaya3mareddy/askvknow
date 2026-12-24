@@ -1,7 +1,7 @@
 {
   "$schema": "https://developer.microsoft.com/json-schemas/copilot/plugin/v2.2/schema.json",
   "schema_version": "v2.2",
-  "name_for_human": "Dot",
+  "name_for_human": "WellB",
   "description_for_human": "Personal HR and IT answers for the signed-in employee.",
   "description_for_model": "Answers HR, IT, onboarding and policy questions about the signed-in employee using the company's authorised systems. The backend enforces all permissions; results may be blocked by policy.",
   "namespace": "askvknow",

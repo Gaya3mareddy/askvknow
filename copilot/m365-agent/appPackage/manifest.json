@@ -1,7 +1,7 @@
 {
   "$schema": "https://developer.microsoft.com/en-us/json-schemas/teams/v1.19/MicrosoftTeams.schema.json",
   "manifestVersion": "1.19",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "id": "{{M365_APP_ID}}",
   "developer": {
     "name": "{{COMPANY_NAME}}",
@@ -14,12 +14,12 @@
     "outline": "outline.png"
   },
   "name": {
-    "short": "Dot",
-    "full": "Dot - VKnowTech HR & IT assistant"
+    "short": "WellB",
+    "full": "WellB - VKnowTech HR & IT assistant"
   },
   "description": {
     "short": "Personal answers about your manager, team, leave, policies and IT help.",
-    "full": "Dot answers HR, IT and onboarding questions for the signed-in employee - reporting manager, teammates, leave balance and eligibility, holidays, attendance, work from home, company policies, IT support and laptop collection - using authorised company data. Access is enforced by the company's backend, not by the AI."
+    "full": "WellB answers HR, IT and onboarding questions for the signed-in employee - reporting manager, teammates, leave balance and eligibility, holidays, attendance, work from home, company policies, IT support and laptop collection - using authorised company data. Access is enforced by the company's backend, not by the AI."
   },
   "accentColor": "#3B4BD8",
   "copilotAgents": {

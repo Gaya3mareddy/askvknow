@@ -164,7 +164,7 @@ def _notify(webhook: str, ticket: str, queue: str, who: str, text: str) -> bool:
         return False
     card = {"type": "message", "attachments": [{"contentType": "application/vnd.microsoft.card.adaptive", "content": {
         "type": "AdaptiveCard", "version": "1.4", "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-        "body": [{"type": "TextBlock", "weight": "Bolder", "text": f"Dot escalation {ticket} ({queue})"},
+        "body": [{"type": "TextBlock", "weight": "Bolder", "text": f"WellB escalation {ticket} ({queue})"},
                  {"type": "TextBlock", "wrap": True, "text": f"From: {who}"},
                  {"type": "TextBlock", "wrap": True, "text": text}]}}]}
     try:

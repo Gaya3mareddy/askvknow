@@ -368,7 +368,7 @@ def seed(db: Session, force: bool = False) -> None:
         db.add(AccessPolicy(resource=resource, role=role, scope=scope, description=desc, enabled=enabled))
     for name, pats, action, bypass, msg in RESTRICTED_TOPICS:
         db.add(RestrictedTopic(name=name, patterns=pats, action=action, allowed_roles=bypass, message=msg))
-    db.add(Setting(key="welcome", value="Hi! I'm Dot. Ask me about your manager, leave, holidays, policies or IT help."))
+    db.add(Setting(key="welcome", value="Hi! I'm WellB. Ask me about your manager, leave, holidays, policies or IT help."))
     db.commit()
     load_knowledge_dir(db)
     extend(db)
