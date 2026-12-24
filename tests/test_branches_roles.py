@@ -319,4 +319,4 @@ def test_copilot_package_has_actions_with_confirmation():
     assert "operationId: submitRequest" in spec and "operationId: decideRequest" in spec
     agent = json.loads((PKG / "declarativeAgent.json").read_text(encoding="utf-8"))
     assert "EVERY user message" in agent["instructions"] and len(agent["instructions"]) < 8000
-    assert json.loads((PKG / "manifest.json").read_text(encoding="utf-8"))["version"] == "1.0.5"
+    assert json.loads((PKG / "manifest.json").read_text(encoding="utf-8"))["version"] == "1.0.7"

@@ -33,7 +33,7 @@ def build(intent: str, data: dict, *, citations: list | None = None, escalation:
           blocked: bool = False) -> dict:
     d = data or {}
     facts: list[dict] = []
-    title, subtitle = "AskVKnow", ""
+    title, subtitle = "Dot", ""
 
     if blocked:
         title, subtitle = "Not available", "Blocked by company data-protection policy"

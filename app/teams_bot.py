@@ -254,10 +254,10 @@ def format_answer(ans: dict) -> str:
     return text
 
 
-WELCOME = ("Hi! I'm **AskVKnow**, your HR and IT assistant. Ask me things like *Who is my manager?*, "
+WELCOME = ("Hi! I'm **Dot**, your HR and IT assistant. Ask me things like *Who is my manager?*, "
            "*How many leaves do I have?* or *Where do I collect my laptop?*")
-NOT_LINKED = ("Your Microsoft account isn't linked to an AskVKnow employee record yet, so I can't answer "
-              "personal questions. Please ask your AskVKnow admin to link it.")
+NOT_LINKED = ("Your Microsoft account isn't linked to an employee record in Dot yet, so I can't answer "
+              "personal questions. Please ask your Dot admin to link it.")
 
 
 def conversation_key(activity: dict) -> str:

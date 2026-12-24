@@ -70,9 +70,9 @@ T: dict[str, dict[str, str]] = {
         "te": "దీనికి ఆమోదిత సమాధానం దొరకలేదు, కాబట్టి {queue} టీమ్‌తో టికెట్ **{ticket}** తెరిచాను. సంప్రదించండి: {contact}.",
     },
     "greeting": {
-        "en": "Hi {first}! I'm AskVKnow. Ask me about your manager, team, leave, holidays, WFH, policies, IT help or onboarding.",
-        "hi": "नमस्ते {first}! मैं AskVKnow हूँ। अपने मैनेजर, टीम, छुट्टी, अवकाश, WFH, नीतियों या IT सहायता के बारे में पूछें।",
-        "te": "నమస్తే {first}! నేను AskVKnow. మీ మేనేజర్, టీమ్, సెలవులు, WFH, పాలసీలు లేదా IT సహాయం గురించి అడగండి.",
+        "en": "Hi {first}! I'm Dot, your VKnowTech assistant. Ask me about your manager, team, leave, holidays, WFH, policies, IT help or onboarding.",
+        "hi": "नमस्ते {first}! मैं Dot हूँ। अपने मैनेजर, टीम, छुट्टी, अवकाश, WFH, नीतियों या IT सहायता के बारे में पूछें।",
+        "te": "నమస్తే {first}! నేను Dot. మీ మేనేజర్, టీమ్, సెలవులు, WFH, పాలసీలు లేదా IT సహాయం గురించి అడగండి.",
     },
 }
 

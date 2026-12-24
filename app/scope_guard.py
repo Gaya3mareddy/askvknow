@@ -128,7 +128,7 @@ def classify(question: str, *, has_intent: bool) -> str:
     return "unsure"
 
 
-REJECT = ("I'm AskVKnow, your workplace assistant, so I can only help with company topics: HR, leave, WFH, "
+REJECT = ("I'm Dot, your workplace assistant, so I can only help with company topics: HR, leave, WFH, "
           "policies, IT help, onboarding, your team and our branches. Is there something work-related I can help with?")
 UNSURE = ("I'm not sure that's something I can help with. I answer questions about HR, leave, WFH, company policies, "
           "IT support, onboarding, your team and our branches. Could you rephrase it as a work question?")
